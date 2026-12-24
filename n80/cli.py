@@ -7,8 +7,9 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from n80 import config, machine, service
+from n80 import config, files, machine, service
 
 NOT_AVAILABLE = 75
 START_SECONDS = 30
@@ -44,7 +45,7 @@ def _ask(ask: dict) -> dict:
     # Where launchd holds the socket, connecting is what starts n80d. One started from here would take the socket away
     # from launchd, so that is only for when launchd has had its time and does not answer.
     def begin() -> float:
-        return time.monotonic() if service.installed() else float("-inf")
+        return time.monotonic() if service.installed(log.parent) else float("-inf")
 
     deadline, launched, unanswered = time.monotonic() + START_SECONDS, begin(), 0
     while True:
@@ -100,7 +101,15 @@ def _print_status(answer: dict):
               f"{'  syncing' if row['syncing'] else ''}{'  FAULT: ' + row['fault'] if row['fault'] else ''}")
 
 
-def _arguments() -> argparse.Namespace:
+def _names(text: str) -> list[str]:
+    return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def _extensions(text: str) -> list[str]:
+    return ["." + name.lstrip(".") for name in _names(text)]
+
+
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="n80", description="Search notes and code comments by meaning. For exact words use rg.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, what in (("search", "notes, decisions and transcripts"), ("code", "what functions say they are for")):
@@ -122,8 +131,77 @@ def _arguments() -> argparse.Namespace:
     p.add_argument("--changed", action="store_true", help="leave files that failed before alone until they change. For a timer")
     p = commands.add_parser("service", help="on a Mac: let launchd start n80d, also for agents in a sandbox, and index changes every 15 minutes")
     p.add_argument("action", choices=("install", "uninstall"))
+    actions = commands.add_parser("repo", help="which repos are indexed").add_subparsers(dest="action", required=True)
+    p = actions.add_parser("add", help="index a git repo from now on")
+    p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--name", help="default: the name of its folder")
+    p.add_argument("--text", type=_extensions, help="file types for `n80 search`, comma separated. Default: md,txt")
+    p.add_argument("--code", type=_extensions, help='file types for `n80 code`, comma separated, "" for none. Default: those it has that c80 can read')
+    p.add_argument("--exclude", action="append", default=[], metavar="GLOB", help='such as "archive/**". Can be repeated')
+    actions.add_parser("remove", help="stop indexing a repo and delete its entries").add_argument("name")
+    actions.add_parser("list")
+    p = commands.add_parser("skill", help="print a skill file that tells coding agents when to use n80")
+    p.add_argument("--install", action="store_true", help="write it into the repo you are in")
+    p.add_argument("--pointer", action="store_true", help="print two lines for its AGENTS.md or CLAUDE.md instead")
+    p.add_argument("--in", dest="repos", type=_names, default=[], help="name the repos its agents should search")
+    p.add_argument("--target", choices=("auto", "all", "claude", "agents"), default="auto", help=".claude, .agents, or what the repo already has")
+    p.add_argument("--dir", default="", help="another folder to install into")
     commands.add_parser("status").add_argument("--json", action="store_true")
-    return parser.parse_args()
+    return parser
+
+
+def _repo(ask: dict) -> int:
+    from n80 import repos
+    try:
+        if ask["action"] == "list":
+            for repo in config.load().repos.values():
+                print(f"{repo.name:28} {repo.root}{'' if repo.root.is_dir() else ' (missing)'}  "
+                      f"text: {' '.join(repo.extensions) or 'none'}  code: {' '.join(repo.code) or 'none'}")
+            return 0
+        if ask["action"] == "add":
+            added = repos.add(ask["path"], ask["name"], ask["text"], ask["code"], ask["exclude"])
+            print(f"added {added.repo.name}: {added.text} text files ({' '.join(added.repo.extensions) or 'none'}), {added.code} code files ({' '.join(added.repo.code) or 'none'})")
+            answer = request(ask | {"command": "sync", "repos": [added.repo.name]})
+            print("indexing in the background, `n80 status` shows how far it is" if "queued" in answer else f"not indexed yet: {answer['error']}")
+            return 0
+        known = repos.remove(ask["name"])
+    except FileNotFoundError:
+        print(f"n80: there is no {config.config_path()} yet. `n80 repo add PATH` makes one", file=sys.stderr)
+        return 2
+    except (repos.Refused, files.ListingFailed, ValueError, OSError) as e:
+        print(f"n80: {e}", file=sys.stderr)
+        return 2
+    except Unavailable as e:
+        print(f"not indexed yet: {e}")
+        return 0
+    try:
+        answer = request(ask | {"command": "forget", "repo": ask["name"]})
+    except Unavailable as e:
+        answer = {"error": str(e)}
+    if "error" in answer:
+        print(f"n80: its entries are still in the index, run this again later: {answer['error']}", file=sys.stderr)
+        return NOT_AVAILABLE
+    if not known and not answer["files"]:
+        print(f"n80: no repo {ask['name']}. `n80 repo list` has the names", file=sys.stderr)
+        return 2
+    print(f"removed {ask['name']}, and {answer['files']} files from the index. The repo itself is untouched")
+    return 0
+
+
+def _skill(ask: dict) -> int:
+    from n80 import skill
+    if not ask["install"]:
+        print(skill.pointer(ask["repos"]) if ask["pointer"] else skill.text(ask["repos"]), end="")
+        return 0
+    try:
+        written = skill.install(Path(ask["dir"] or files.root_of(Path.cwd()) or "."), ask["target"], ask["repos"])
+    except (skill.Refused, OSError) as e:
+        print(f"n80: {e}", file=sys.stderr)
+        return 2
+    for path in written:
+        print(f"wrote {path}")
+    print("For AGENTS.md or CLAUDE.md, add what `n80 skill --pointer` prints")
+    return 0
 
 
 def main() -> int:
@@ -138,7 +216,7 @@ def main() -> int:
                 print(f"n80: {name} is relative to a folder that was deleted", file=sys.stderr)
                 return 2
             os.environ[name] = os.path.normpath(os.path.join(cwd, value))
-    ask = vars(_arguments()) | {"cwd": cwd, "config": str(config.config_path())}
+    ask = vars(parser().parse_args()) | {"cwd": cwd, "config": str(config.config_path())}
     as_json = ask.pop("json", False)
     command = ask["command"]
     if command == "service":
@@ -149,6 +227,8 @@ def main() -> int:
             return 2
         print(f"{ask['action']}ed")
         return 0
+    if command in ("repo", "skill"):
+        return {"repo": _repo, "skill": _skill}[command](ask)
     if command in ("search", "code"):
         ask |= {"command": "search", "kind": "code" if command == "code" else "text", "repos": [r.strip() for r in ask["repos"].split(",")] if ask["repos"] else []}
     try:

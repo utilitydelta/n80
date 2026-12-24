@@ -25,20 +25,43 @@ uv tool install n80
 npm install -g @utilitydelta/c80       # only for `n80 code`
 ```
 
-Name your repos in `~/.config/n80/config.toml`. To use a `c80` that is not on `PATH`, add `c80 = "/path/to/c80"` above them.
+Say which repos to index. Nothing is indexed that you did not name:
+
+```sh
+n80 repo add ~/notes
+n80 repo add ~/work/my-service --exclude "archive/**"
+n80 repo list
+n80 repo remove notes       # deletes its entries from the index too, never the repo
+```
+
+`add` looks at which files git knows. Markdown and text are for `n80 search`, and code that `c80` can read (Rust, TypeScript, JavaScript, Go, Python, C#) is for `n80 code`, one entry per symbol. `--text` and `--code` choose the file types yourself.
+
+That writes `~/.config/n80/config.toml`, which you can also edit by hand:
 
 ```toml
-[repos.notes]
-path = "~/notes"
-
 [repos.my-service]
 path = "~/work/my-service"
-extensions = [".md"]        # searched with `n80 search`. Default: .md and .txt
-code = [".rs"]              # searched with `n80 code`, one entry per symbol
+extensions = [".md"]        # searched with `n80 search`
+code = [".rs"]              # searched with `n80 code`
 exclude = ["archive/**"]
 ```
 
-On a Mac, let launchd run it:
+To use a `c80` that is not on `PATH`, put `c80 = "/path/to/c80"` above the first repo.
+
+### Tell your agents
+
+They will not use what they do not know about. In a repo you run agents from:
+
+```sh
+n80 skill --install         # writes .claude/skills/n80 or .agents/skills/n80, whichever the repo uses
+n80 skill --pointer         # prints two lines to add to AGENTS.md or CLAUDE.md
+```
+
+If its agents mostly search other repos, name those, and the skill will too: `n80 skill --install --in my-service,notes`.
+
+### On a Mac
+
+Let launchd run it:
 
 ```sh
 n80 service install      # `n80 service uninstall` takes it away again
@@ -63,16 +86,6 @@ n80 status
 
 `--kind` takes the names `c80 outline --kind` does, and `fn` covers methods too. Use it when you know what you are after, because a wrong kind hides the answer. The variants of an enum are `field`. A function is found by its doc comment, its signature and the comments at the top level of its body.
 
-To have your agents use it, put something like this in `AGENTS.md` or `CLAUDE.md`:
-
-```md
-- Know the word? `rg`. Know the symbol? `c80`. Can only describe it? `n80`.
-- `n80 search "<question>"` for notes and decisions, `n80 code "<what it does>" --no-tests` before writing a new helper.
-- Search two or three repos with `--in a,b`. One can crowd out another, so raise `-k` or ask each by itself when both sides matter.
-- `n80 code` finds the right area more often than the exact symbol. Confirm with `c80` or by reading the file.
-- Exit code 75 means it is not available. Use `rg` and carry on.
-```
-
 | Exit code | Meaning |
 |---|---|
 | 0 | Answered. A `note:` line says so if the index is behind the disk |
@@ -85,7 +98,7 @@ The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 
 
 - The index is held in memory: about 130 MB for 17,000 entries. Past 100,000 on a 16 GB machine, watch `n80 status`.
 - Files over 5 MB are named in a note, not indexed.
-- A repo removed from the config stays in the index file. To forget it, stop `n80d` and delete the `.db` file in `~/.local/state/n80`.
+- A repo taken out of the config by hand stays in the index file until `n80 repo remove NAME`.
 - On a Mac, `n80d` cannot be started from inside a sandbox, unless launchd does it: `n80 service install`.
 
 `N80_CONFIG`, `N80_STATE` and `N80_IDLE_SECONDS` override the config file, the state folder and the idle limit.

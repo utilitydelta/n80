@@ -21,6 +21,11 @@ class Diff(NamedTuple):
     changed: list[str]
 
 
+def root_of(folder: Path) -> Path | None:
+    run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return Path(run.stdout.rstrip("\n")) if run.stdout.strip() else None
+
+
 def signature(path: Path) -> Signature | None:
     try:
         info = path.lstat()

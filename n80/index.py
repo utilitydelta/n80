@@ -104,6 +104,17 @@ class Index:
         for path in paths:
             del self.files[repo][path]
 
+    def erase(self, repo: str) -> int:
+        """Forget all of a repo, and leave no text of it behind in the file. Returns how many files that was."""
+        paths = [path for (path,) in self.db.execute("SELECT path FROM files WHERE repo = ?", (repo,))]
+        self.forget(repo, paths)
+        self.pardon(repo)
+        self.files.pop(repo, None)
+        if paths:
+            self.db.execute("VACUUM")
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return len(paths)
+
     def _delete(self, repo: str, path: str):
         self.db.execute("DELETE FROM entries WHERE repo = ? AND path = ?", (repo, path))
         self.db.execute("DELETE FROM files WHERE repo = ? AND path = ?", (repo, path))

@@ -26,8 +26,12 @@ def _file(label: str) -> Path:
     return AGENTS / f"{label}.plist"
 
 
-def installed() -> bool:
-    return machine.MAC and _file(DAEMON).exists()
+def installed(state: Path) -> bool:
+    """Whether launchd holds the socket in this state folder."""
+    if not machine.MAC or not _file(DAEMON).exists():
+        return False
+    job = plistlib.loads(_file(DAEMON).read_bytes())
+    return job["Sockets"][SOCKET]["SockPathName"] == str(state.absolute() / "n80d.sock")
 
 
 def jobs(state: Path) -> dict[str, dict]:

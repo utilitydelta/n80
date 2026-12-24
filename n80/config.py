@@ -37,6 +37,6 @@ def load() -> Config:
     raw = tomllib.loads(config_path().read_text())
     repos = {
         name: Repo(name, Path(r["path"]).expanduser(), r.get("extensions", [".md", ".txt"]), r.get("exclude", []), r.get("code", []))
-        for name, r in raw["repos"].items()
+        for name, r in raw.get("repos", {}).items()
     }
     return Config(repos, str(Path(raw["c80"]).expanduser()) if raw.get("c80") else "")

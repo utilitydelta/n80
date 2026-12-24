@@ -256,6 +256,14 @@ class Worker:
                 self.retries.pop(repo.name, None)
         return {"queued": [r.name for r in queued]}
 
+    def forget(self, ask: dict) -> dict:
+        name = ask["repo"]
+        if name in self.settings.repos:
+            raise Refused(f"{name} is still in the config")
+        self.known.pop(name, None)
+        self.caught_up(name)
+        return {"files": self.index.erase(name)}
+
     def status(self, ask: dict) -> dict:
         rows = []
         for repo in self.settings.repos.values():
@@ -279,7 +287,7 @@ class Worker:
 
     def answer(self, ask: dict) -> dict:
         try:
-            return {"search": self.search, "show": self.show, "sync": self.sync, "status": self.status}[ask["command"]](ask)
+            return {"search": self.search, "show": self.show, "sync": self.sync, "forget": self.forget, "status": self.status}[ask["command"]](ask)
         except Refused as e:
             return {"error": str(e)}
         except Exception as e:

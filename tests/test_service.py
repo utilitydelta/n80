@@ -2,6 +2,7 @@
 
 import json
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -90,8 +91,17 @@ def test_uninstall_leaves_nothing_and_the_client_starts_n80d_again(state):
     pid = status()
     service.uninstall()
     wait_until_gone(pid)
-    assert not service.installed() and not list(service.AGENTS.iterdir())
+    assert not service.installed(state) and not list(service.AGENTS.iterdir())
     assert isinstance(status(), int)
+
+
+def test_a_service_for_one_state_folder_says_nothing_about_another(monkeypatch, tmp_path):
+    """Or a caller with an N80_STATE of its own would wait for a launchd that will never come."""
+    monkeypatch.setattr(machine, "MAC", True)
+    monkeypatch.setattr(service, "AGENTS", tmp_path)
+    assert not service.installed(tmp_path / "a")
+    (tmp_path / f"{service.DAEMON}.plist").write_bytes(plistlib.dumps(service.jobs(tmp_path / "a & b")[service.DAEMON]))
+    assert service.installed(tmp_path / "a & b") and not service.installed(tmp_path / "a")
 
 
 def test_the_jobs_know_the_callers_path_and_keep_tokens_out(monkeypatch, tmp_path):
