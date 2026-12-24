@@ -67,7 +67,32 @@ Let launchd run it:
 n80 service install      # `n80 service uninstall` takes it away again
 ```
 
-launchd then holds the socket and starts `n80d` when something connects, so agents in a sandbox can use it too, as long as their sandbox lets them open a unix socket. It also indexes changed files every 15 minutes, and loads the model only if there are any. The jobs keep the `PATH` and `N80_*` settings of the terminal you ran this in, so run it again if those change. On Linux, `systemd` already starts `n80d`. For the timer, run `n80 sync --changed` from one of your own.
+launchd then holds the socket and starts `n80d` when something connects, so agents in a sandbox can use it too, as long as their sandbox lets them open a unix socket. It also indexes changed files every 15 minutes, and loads the model only if there are any. The jobs keep the `PATH` and `N80_*` settings of the terminal you ran this in, so run it again if those change.
+
+### On Linux
+
+`systemd` already starts `n80d`. To index changed files on a timer as well, run this in a terminal where `c80` works:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/n80-sync.service <<EOF
+[Service]
+Type=oneshot
+Environment="PATH=$PATH"
+ExecStart=$(command -v n80) sync --changed
+EOF
+cat > ~/.config/systemd/user/n80-sync.timer <<EOF
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now n80-sync.timer
+```
+
+An `n80d` that the timer starts gets its `PATH` from there. Without that line it does not find a `c80` or `node` from nvm, and `n80 status` says `C80Unusable`. Run this again if your `PATH` changes, such as after a new version of node.
 
 ## Use
 
