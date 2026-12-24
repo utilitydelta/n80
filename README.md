@@ -1,0 +1,81 @@
+# n80
+
+Search notes and code comments by meaning, from any number of coding agents at once, on your own machine.
+
+Agents already have `rg` for words they know and [`c80`](https://github.com/utilitydelta/column-80) for symbols they can name. `n80` is for what they can only describe: "why did we drop the two-phase handover", "the function that decides when a batch is full".
+
+**Alpha.** Used daily on an Apple Silicon Mac. The Linux path (NVIDIA GPU, systemd) is written but has not been run on real hardware. No Windows. The index format and the model may still change, and either one means indexing again.
+
+## Why a daemon
+
+Good embeddings need a model of about 3 GB. Ten agents that each load one will take the machine down.
+
+- `n80` is a small client that starts in milliseconds. It never loads the model or opens the index.
+- `n80d` is one process that owns both. The first call starts it, a lock keeps it to one, and it exits after a few idle minutes.
+- Every search first catches up with the disk for up to 5 seconds. If it cannot finish, the answer says what is missing.
+
+Nothing leaves the machine. The model is downloaded once from Hugging Face.
+
+## Install
+
+Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later.
+
+```sh
+uv tool install n80
+npm install -g @utilitydelta/c80       # only for `n80 code`
+```
+
+Name your repos in `~/.config/n80/config.toml`:
+
+```toml
+[repos.notes]
+path = "~/notes"
+
+[repos.my-service]
+path = "~/work/my-service"
+extensions = [".md"]        # searched with `n80 search`. Default: .md and .txt
+code = [".rs"]              # searched with `n80 code`, one entry per symbol
+exclude = ["archive/**"]
+```
+
+## Use
+
+```sh
+n80 search "why did we drop the two-phase handover" --in notes
+n80 code "decides when a batch is full" --in my-service
+n80 show 861ba8a571         # the full text behind a hit
+n80 sync                    # index in the background now
+n80 status
+```
+
+`--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Answered. A `note:` line says so if the index is behind the disk |
+| 2 | The request was wrong, and the message says how |
+| 75 | Not available. Use `rg` |
+
+The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 chunks a second.
+
+## Limits
+
+- The index is held in memory: about 130 MB for 17,000 entries. Past 100,000 on a 16 GB machine, watch `n80 status`.
+- Files over 5 MB are named in a note, not indexed.
+- A repo removed from the config stays in the index file. To forget it, stop `n80d` and delete the `.db` file in `~/.local/state/n80`.
+- On a Mac, `n80d` cannot be started from inside a sandbox. Run `n80 status` once in a normal terminal.
+
+`N80_CONFIG`, `N80_STATE` and `N80_IDLE_SECONDS` override the config file, the state folder and the idle limit.
+
+## Work on it
+
+```sh
+uv venv && uv pip install -e . pytest
+.venv/bin/python -m pytest tests --ignore tests/oracle    # no model, about a minute
+.venv/bin/python -m pytest tests/oracle                   # the real daemon and model
+.venv/bin/python -m eval.acceptance
+```
+
+## Licence
+
+Apache-2.0. The embedding model, `microsoft/harrier-oss-v1-0.6b`, is MIT and is not part of this package.

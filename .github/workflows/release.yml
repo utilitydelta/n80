@@ -1,0 +1,81 @@
+# Push a tag such as v0.1.0: check it against pyproject.toml, test, build, install
+# the wheel as a user would, then publish to PyPI and GitHub Releases.
+#
+# PyPI trusts this file and the `pypi` environment through OIDC, so no token is
+# stored anywhere. Renaming either one breaks publishing until PyPI is told.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:  # Builds and checks, publishes nothing.
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check the tag against pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(uv version --short)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          rustup component add rust-analyzer
+          npm install -g @utilitydelta/c80
+          uv venv
+          uv pip install numpy pytest
+          uv pip install --no-deps -e .
+          .venv/bin/python -m pytest tests --ignore tests/oracle -q
+
+      - run: uv build
+
+      # With every dependency, from outside the source. The CPU build of torch, because the runner has no GPU.
+      - name: Install the wheel as a user would
+        run: |
+          wheel="$(ls "$PWD"/dist/*.whl)"
+          cd "$(mktemp -d)"
+          uv venv
+          uv pip install --torch-backend cpu "$wheel"
+          .venv/bin/n80 --help
+          .venv/bin/python -c "import n80.daemon, n80.index, sentence_transformers"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes

@@ -1,0 +1,44 @@
+# The tests that need no model. A hosted runner has no GPU to run it on, so the
+# suites that start the real daemon (tests/oracle, eval) run on a developer's machine.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Code comments come from c80, which asks rust-analyzer about Rust.
+      - name: Install c80
+        run: |
+          rustup component add rust-analyzer
+          npm install -g @utilitydelta/c80
+          c80 --version
+
+      # Without torch, which also proves that the client and the tests do not need it.
+      - name: Install
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install numpy pytest
+          uv pip install --no-deps -e .
+
+      - run: .venv/bin/python -m pytest tests --ignore tests/oracle -q

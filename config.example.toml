@@ -1,0 +1,12 @@
+# Copy to ~/.config/n80/config.toml. A repo that is not cloned on this machine is skipped, and `n80 status` says so.
+# extensions: indexed as text, default [".md", ".txt"]. code: indexed as one entry per symbol, through c80.
+# exclude: git pathspec globs, such as "archive/**".
+
+[repos.notes]
+path = "~/notes"
+
+[repos.my-service]
+path = "~/work/my-service"
+extensions = [".md"]
+code = [".rs"]
+exclude = ["archive/**"]

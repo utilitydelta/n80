@@ -1,0 +1,38 @@
+"""Where n80 keeps things, and which repos it knows."""
+
+import os
+import tomllib
+from pathlib import Path
+from typing import NamedTuple
+
+
+class Repo(NamedTuple):
+    name: str
+    root: Path
+    extensions: list[str]
+    exclude: list[str]
+    code: list[str]
+
+
+class Config(NamedTuple):
+    repos: dict[str, Repo]
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("N80_CONFIG", "~/.config/n80/config.toml")).expanduser()
+
+
+def state_dir() -> Path:
+    """Short on purpose: a unix socket path has to fit in 104 bytes on a Mac."""
+    path = Path(os.environ.get("N80_STATE", "~/.local/state/n80")).expanduser()
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return path
+
+
+def load() -> Config:
+    raw = tomllib.loads(config_path().read_text())
+    repos = {
+        name: Repo(name, Path(r["path"]).expanduser(), r.get("extensions", [".md", ".txt"]), r.get("exclude", []), r.get("code", []))
+        for name, r in raw["repos"].items()
+    }
+    return Config(repos)

@@ -1,0 +1,64 @@
+"""Every difference between the Mac and the Linux box. Nothing else may ask which machine it is on."""
+
+import ctypes
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+MAC = sys.platform == "darwin"
+
+GPU = "mps" if MAC else "cuda"
+# float16 matched float32 on the CPU to five decimals on an M1 Pro, bfloat16 to three (eval/vector_check.py).
+DTYPE = "float16" if MAC else "bfloat16"
+# Entries per GPU batch. A search waits for at most one. On an M1 Pro 4 was also the fastest of 4, 8, 16 and 32.
+BATCH = 4 if MAC else 64
+IDLE_SECONDS = 5 * 60 if MAC else 15 * 60
+# The Mac peaked at 3.3 GB over 2,400 mixed chunks (eval/memory_growth.py).
+FOOTPRINT_LIMIT = 4_500_000_000 if MAC else 6_000_000_000
+GPU_LIMIT = 4_000_000_000
+
+# proc_pid_rusage(RUSAGE_INFO_V4): a 16-byte uuid, then 35 uint64 fields.
+_RUSAGE_V4 = 4
+_FOOTPRINT = 7
+_LIFETIME_MAX_FOOTPRINT = 28
+
+
+class _Rusage(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("fields", ctypes.c_uint64 * 35)]
+
+
+def footprint(pid: int) -> tuple[int, int]:
+    """(current, peak) bytes the OS charges to a process.
+
+    On the Mac this is the physical footprint, which counts Metal buffers. RSS leaves them out, so a
+    limit on RSS would never see the model."""
+    if MAC:
+        usage = _Rusage()
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        if lib.proc_pid_rusage(pid, _RUSAGE_V4, ctypes.byref(usage)) != 0:
+            raise OSError(ctypes.get_errno(), f"proc_pid_rusage({pid}) failed")
+        return usage.fields[_FOOTPRINT], usage.fields[_LIFETIME_MAX_FOOTPRINT]
+    with open(f"/proc/{pid}/status") as f:
+        n80 = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in f) if k in ("VmRSS", "VmHWM")}
+    return n80["VmRSS"] * 1024, n80["VmHWM"] * 1024
+
+
+def _sandboxed() -> bool:
+    return MAC and ctypes.CDLL("/usr/lib/libSystem.dylib").sandbox_check(os.getpid(), None, 0) != 0
+
+
+def launch(command: list[str], log: Path):
+    """Start n80d so that it outlives the caller and owes it nothing."""
+    if not MAC:
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
+                        "-p", "OOMScoreAdjust=500", "-p", f"StandardError=append:{log}",
+                        "-p", f"WorkingDirectory={Path(__file__).parent.parent}",
+                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("KB_") or k == "PATH"), *command], check=True)
+        return
+    # A child inherits its parent's sandbox for life. Started from a sandboxed agent, n80d would carry that
+    # agent's limits into every other agent's search.
+    if _sandboxed():
+        raise PermissionError("n80d is not running and cannot be started from inside a sandbox. Run `n80 status` in a normal terminal")
+    with open(log, "ab") as out:
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, cwd=Path(__file__).parent.parent)
