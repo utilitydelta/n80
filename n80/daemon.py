@@ -312,8 +312,13 @@ def accept(listener: socket.socket, waiting: queue.PriorityQueue):
     while True:
         try:
             connection, _ = listener.accept()
-        except OSError:
-            return
+        except OSError as e:
+            if listener.fileno() == -1:
+                return
+            # On a Mac the socket launchd holds reports aborted connections once n80d has been started a second time.
+            log(f"accept failed: {e}")
+            time.sleep(0.05)  # So an error that stays does not spin.
+            continue
         try:
             connection.settimeout(2)
             with connection.makefile("rb") as lines:

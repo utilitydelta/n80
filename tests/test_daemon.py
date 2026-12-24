@@ -459,3 +459,28 @@ def test_repos_without_the_kind_that_was_asked_for_are_skipped_with_a_note(teste
     text = tested_code.answer(asked("test seal", kind="text", repos=["wiki", "src"]))
     assert {h["repo"] for h in text["hits"]} == {"wiki"} and text["notes"] == ["no text is indexed for src, only code"]
     assert "no code is indexed for wiki. Has code: notes, src" in tested_code.answer(asked("x", kind="code", repos=["wiki"]))["error"]
+
+
+def test_an_aborted_connection_does_not_stop_later_callers_being_heard(tmp_path, monkeypatch):
+    """macOS reports one on the socket launchd holds, after n80d has gone idle and been started again."""
+    monkeypatch.chdir(tmp_path)  # A socket path has a short limit.
+
+    class AbortsOnce(socket.socket):
+        aborted = False
+
+        def accept(self):
+            if not self.aborted:
+                self.aborted = True
+                raise ConnectionAbortedError(53, "Software caused connection abort")
+            return super().accept()
+
+    with AbortsOnce(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as caller:
+        listener.bind("s")
+        listener.listen()
+        waiting = queue.PriorityQueue()
+        threading.Thread(target=daemon.accept, args=(listener, waiting), daemon=True).start()
+        caller.connect("s")
+        caller.sendall(b'{"command": "status"}\n')
+        *_, connection, ask = waiting.get(timeout=5)
+        connection.close()
+        assert ask == {"command": "status"}
