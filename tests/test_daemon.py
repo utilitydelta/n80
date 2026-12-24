@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from n80 import config, daemon, machine
+from n80 import config, daemon, entries, machine
 from n80.config import Config, Repo
 from rig import LONG, Embedder, ask as asked, embed, make_index, make_repo, paths, write
 
@@ -286,3 +286,49 @@ def test_on_linux_n80d_is_started_with_the_callers_settings(monkeypatch, tmp_pat
     lines = (tmp_path / "given").read_text().splitlines()
     assert {f"--setenv={k}={v}" for k, v in given.items()} <= set(lines)
     assert lines[-3:] == ["python", "-m", "n80.daemon"]
+
+
+@pytest.fixture
+def tested_code(tmp_path, monkeypatch):
+    """a.rs holds two real functions and one test, b_test.rs one test. The real ones match "seal" less well."""
+    repo = make_repo(tmp_path / "notes", code=[".rs"])
+    write(repo, "a.rs", "fn real()\nfn other()\ntest seal")
+    write(repo, "b_test.rs", "test seal")
+    monkeypatch.setattr(entries, "check_c80", lambda: None)
+    monkeypatch.setattr(entries, "marks_tests", lambda: True)
+    monkeypatch.setattr(entries, "code_entries", lambda root, names: {
+        n: [entries.Entry("code", i, line, line, "", line.startswith("test")) for i, line in enumerate((root / n).read_text().splitlines(), 1)] for n in names})
+    return daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
+
+
+@pytest.mark.parametrize("tests, expected", [
+    ("no", ["fn other()", "fn real()"]), ("only", ["test seal", "test seal"]), (None, ["fn other()", "fn real()", "test seal", "test seal"])])
+def test_code_is_filtered_by_whether_it_is_a_test(tested_code, tests, expected):
+    hits = tested_code.answer(asked("test seal", kind="code", tests=tests))["hits"]
+    assert sorted(h["title"] for h in hits) == expected
+    assert all(h["test"] == h["title"].startswith("test") for h in hits)
+
+
+def test_tests_left_out_do_not_use_up_the_limit(tested_code):
+    [best] = tested_code.answer(asked("test seal", kind="code", limit=1))["hits"]
+    [real] = tested_code.answer(asked("test seal", kind="code", limit=1, tests="no"))["hits"]
+    assert best["test"] and not real["test"]
+
+
+def test_a_restart_still_knows_the_tests(tested_code, tmp_path):
+    tested_code.answer(asked("test seal", kind="code"))
+    again = daemon.Worker(tested_code.settings, Embedder(), make_index(tmp_path))
+    assert [h["title"] for h in again.answer(asked("test seal", kind="code", tests="only"))["hits"]] == ["test seal"] * 2
+
+
+def test_a_c80_that_does_not_mark_tests_is_an_error_only_for_the_filters(tested_code, monkeypatch):
+    monkeypatch.setattr(entries, "marks_tests", lambda: False)
+    assert len(tested_code.answer(asked("test seal", kind="code"))["hits"]) == 4
+    for tests in ("no", "only"):
+        assert "need a c80 newer than 0.10.0" in tested_code.answer(asked("test seal", kind="code", tests=tests))["error"]
+
+
+def test_the_config_names_a_c80(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text('c80 = "~/built/c80"\n[repos.notes]\npath = "/a"\n')
+    monkeypatch.setenv("N80_CONFIG", str(tmp_path / "config.toml"))
+    assert config.load().c80 == os.path.expanduser("~/built/c80")

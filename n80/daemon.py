@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from n80 import config, files, machine, profile
+from n80 import config, entries, files, machine, profile
 from n80.config import Repo
 
 WAITING = 32
@@ -80,6 +80,7 @@ class Worker:
         """Callers may take turns with different configs. What was queued or half done for a repo stays, unless the repo itself changed."""
         from n80.index import Catchup  # Slow to import, and early callers are already queueing.
         self.settings = settings
+        entries.use_c80(settings.c80)
         for name, repo in settings.repos.items():
             old = self.known.get(name)
             if old is None or old.repo != repo:
@@ -206,6 +207,9 @@ class Worker:
             raise Refused(f"no code is indexed for {', '.join(without)}. Has code: {', '.join(r.name for r in self.settings.repos.values() if r.code) or 'none'}")
         if kind == "text" and (without := [r.name for r in repos if not r.extensions]):
             raise Refused(f"no text is indexed for {', '.join(without)}, only code")
+        tests = {"no": False, "only": True}.get(ask.get("tests"))
+        if tests is not None and not entries.marks_tests():
+            raise Refused("--no-tests and --only-tests need a c80 newer than 0.10.0, one whose outline marks tests")
         folders = self.folders(ask["under"], repos)
         repos = [r for r in repos if r.name in folders]
         indexed = sorted({e for r in repos for e in (r.code if kind == "code" else r.extensions)})
@@ -221,7 +225,7 @@ class Worker:
         refreshed = time.monotonic()
         prefix = profile.CODE_PREFIX if kind == "code" else profile.SEARCH_PREFIX
         [vector] = self.embedder.embed([(prefix + ask["query"])[:profile.MAX_CHARS]])
-        hits = self.index.search(vector, folders, kind, ask["limit"], extensions)
+        hits = self.index.search(vector, folders, kind, ask["limit"], extensions, tests)
         for hit in hits:
             hit["root"] = str(self.settings.repos[hit["repo"]].root)
         return {"hits": hits, "notes": notes, "refresh_ms": round((refreshed - start) * 1000),

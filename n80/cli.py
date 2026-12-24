@@ -77,7 +77,7 @@ def _snippet(text: str) -> list[str]:
 def _print_hits(answer: dict):
     for hit in answer["hits"]:
         title = " ".join(hit["title"].split())[:SNIPPET]
-        print(f"{hit['score']:.2f} {hit['root']}/{hit['path']}:{hit['line']}  {title}  [{hit['key']}]")
+        print(f"{hit['score']:.2f} {hit['root']}/{hit['path']}:{hit['line']}  {title}  [{hit['key']}]{'  test' if hit.get('test') else ''}")
         for line in _snippet(hit["summary"]):
             print(f"     {line}")
     if not answer["hits"]:
@@ -105,6 +105,10 @@ def _arguments() -> argparse.Namespace:
         p.add_argument("--ext", dest="extension", default="", help="only this file type")
         p.add_argument("-k", dest="limit", type=int, default=5)
         p.add_argument("--json", action="store_true")
+        if name == "code":
+            which = p.add_mutually_exclusive_group()
+            which.add_argument("--no-tests", dest="tests", action="store_const", const="no", help="leave test code out")
+            which.add_argument("--only-tests", dest="tests", action="store_const", const="only", help='only test code: "is this case already covered?"')
     commands.add_parser("show", help="the full text behind a hit").add_argument("key")
     commands.add_parser("sync", help="index changed files in the background").add_argument("repos", nargs="*")
     commands.add_parser("status").add_argument("--json", action="store_true")

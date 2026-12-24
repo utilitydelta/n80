@@ -16,6 +16,7 @@ class Repo(NamedTuple):
 
 class Config(NamedTuple):
     repos: dict[str, Repo]
+    c80: str = ""  # A c80 to use in place of the one on PATH.
 
 
 def config_path() -> Path:
@@ -35,4 +36,4 @@ def load() -> Config:
         name: Repo(name, Path(r["path"]).expanduser(), r.get("extensions", [".md", ".txt"]), r.get("exclude", []), r.get("code", []))
         for name, r in raw["repos"].items()
     }
-    return Config(repos)
+    return Config(repos, str(Path(raw["c80"]).expanduser()) if raw.get("c80") else "")

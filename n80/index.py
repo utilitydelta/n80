@@ -24,7 +24,7 @@ MAX_BYTES = 5_000_000  # A file is read whole. This one is several minutes of em
 _TABLES = """
 CREATE TABLE IF NOT EXISTS files (repo TEXT, path TEXT, kind TEXT, size INTEGER, changed INTEGER, PRIMARY KEY (repo, path));
 CREATE TABLE IF NOT EXISTS entries (repo TEXT, path TEXT, n INTEGER, key TEXT, line INTEGER, title TEXT, text TEXT, summary TEXT,
-                                    vector BLOB, PRIMARY KEY (repo, path, n));
+                                    vector BLOB, test INTEGER, PRIMARY KEY (repo, path, n));
 CREATE INDEX IF NOT EXISTS entries_by_key ON entries (key);
 CREATE TABLE IF NOT EXISTS profile (fingerprint TEXT);
 CREATE TABLE IF NOT EXISTS deaths (repo TEXT, path TEXT, size INTEGER, changed INTEGER, n INTEGER, PRIMARY KEY (repo, path));
@@ -35,6 +35,7 @@ class Indexed(NamedTuple):
     signature: files.Signature
     kind: str
     vectors: np.ndarray  # One row of length 1 per entry.
+    tests: np.ndarray  # One bool per entry.
 
 
 def _unit(vectors: list[list[float]]) -> np.ndarray:
@@ -72,13 +73,15 @@ class Index:
                 for table in ("files", "entries", "deaths", "profile"):
                     self.db.execute(f"DELETE FROM {table}")
                 self.db.execute("INSERT INTO profile VALUES (?)", (profile.fingerprint(),))
-        blobs = defaultdict(list)
-        for repo, path, vector in self.db.execute("SELECT repo, path, vector FROM entries ORDER BY repo, path, n"):
+        blobs, tests = defaultdict(list), defaultdict(list)
+        for repo, path, vector, test in self.db.execute("SELECT repo, path, vector, test FROM entries ORDER BY repo, path, n"):
             blobs[repo, path].append(vector)
+            tests[repo, path].append(test)
         self.files: dict[str, dict[str, Indexed]] = defaultdict(dict)
         for repo, path, kind, *signature in self.db.execute("SELECT repo, path, kind, size, changed FROM files"):
             vectors = np.frombuffer(b"".join(blobs.pop((repo, path), [])), dtype=np.float16).astype(np.float32)
-            self.files[repo][path] = Indexed(tuple(signature), kind, vectors.reshape(-1, profile.VECTOR_SIZE))
+            self.files[repo][path] = Indexed(tuple(signature), kind, vectors.reshape(-1, profile.VECTOR_SIZE),
+                                              np.array(tests[repo, path], dtype=bool))
 
     def pending(self, repo: Repo) -> files.Diff:
         return self.compare(repo, files.listing(repo.root, repo.extensions + repo.code, repo.exclude))
@@ -131,15 +134,16 @@ class Index:
             self.db.execute("BEGIN")
             self._delete(repo, path)
             self.db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?)", (repo, path, kind, *signature))
-            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            self.db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
                 (repo, path, n, uuid.uuid5(uuid.NAMESPACE_URL, f"{repo}/{path}#{n} {e.text}").hex[:10],
-                 e.line, e.title, e.text, e.summary, row.astype(np.float16).tobytes())
+                 e.line, e.title, e.text, e.summary, row.astype(np.float16).tobytes(), e.test)
                 for n, (e, row) in enumerate(zip(found, rows, strict=True))])
-        self.files[repo][path] = Indexed(signature, kind, rows)
+        self.files[repo][path] = Indexed(signature, kind, rows, np.array([e.test for e in found], dtype=bool))
 
-    def search(self, vector: list[float], folders: dict[str, str], kind: str, limit: int, extensions: list[str] = []) -> list[dict]:
+    def search(self, vector: list[float], folders: dict[str, str], kind: str, limit: int, extensions: list[str] = [],
+               tests: bool | None = None) -> list[dict]:
         """Looks in one folder of each repo, "" for all of it. Best first. One hit per file for text, so a long
-        transcript cannot fill the page; one per symbol for code."""
+        transcript cannot fill the page; one per symbol for code. `tests` keeps only test code, or only the rest."""
         [query], best = _unit([vector]), []
         for repo, folder in folders.items():
             under = f"{folder}/" if folder else ""
@@ -147,14 +151,20 @@ class Index:
                 if file.kind != kind or not len(file.vectors) or not path.startswith(under) or (extensions and Path(path).suffix not in extensions):
                     continue
                 scores = file.vectors @ query
-                top = [scores.argmax()] if kind == "text" else np.argsort(-scores)[:limit]
+                if kind == "text":
+                    top = [scores.argmax()]
+                else:
+                    kept = np.arange(len(scores)) if tests is None else np.flatnonzero(file.tests == tests)
+                    top = kept[np.argsort(-scores[kept])[:limit]]
                 best += [(float(scores[n]), repo, path, int(n)) for n in top]
         return [self._hit(repo, path, n) | {"score": score} for score, repo, path, n in heapq.nlargest(limit, best)]
 
     def _hit(self, repo: str, path: str, n: int) -> dict:
-        row = self.db.execute("SELECT key, line, title, text, summary FROM entries WHERE repo = ? AND path = ? AND n = ?", (repo, path, n)).fetchone()
-        return {"repo": repo, "path": path, "file": f"{repo}/{path}", "kind": self.files[repo][path].kind,
-                **dict(zip(("key", "line", "title", "text", "summary"), row, strict=True))}
+        row = self.db.execute("SELECT key, line, title, text, summary, test FROM entries WHERE repo = ? AND path = ? AND n = ?", (repo, path, n)).fetchone()
+        *row, test = row
+        kind = self.files[repo][path].kind
+        return {"repo": repo, "path": path, "file": f"{repo}/{path}", "kind": kind,
+                **dict(zip(("key", "line", "title", "text", "summary"), row, strict=True)), **({"test": bool(test)} if kind == "code" else {})}
 
     def show(self, key: str) -> dict | None:
         found = self.db.execute("SELECT repo, path, n FROM entries WHERE key = ?", (key,)).fetchone()

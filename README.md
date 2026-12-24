@@ -18,14 +18,14 @@ Nothing leaves the machine. The model is downloaded once from Hugging Face.
 
 ## Install
 
-Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later.
+Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later, and leaving tests out needs the first release after that.
 
 ```sh
 uv tool install n80
 npm install -g @utilitydelta/c80       # only for `n80 code`
 ```
 
-Name your repos in `~/.config/n80/config.toml`:
+Name your repos in `~/.config/n80/config.toml`. To use a `c80` that is not on `PATH`, add `c80 = "/path/to/c80"` above them.
 
 ```toml
 [repos.notes]
@@ -43,12 +43,14 @@ exclude = ["archive/**"]
 ```sh
 n80 search "why did we drop the two-phase handover" --in notes
 n80 code "decides when a batch is full" --in my-service
+n80 code "decides when a batch is full" --no-tests          # something to reuse
+n80 code "a batch that fills mid-write" --only-tests        # is this case covered?
 n80 show 861ba8a571         # the full text behind a hit
 n80 sync                    # index in the background now
 n80 status
 ```
 
-`--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer.
+`--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer. A code hit that is a test says so, by the same rules as `c80 callers --no-tests`.
 
 | Exit code | Meaning |
 |---|---|
