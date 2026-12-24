@@ -209,8 +209,6 @@ class Worker:
         if kind == "text" and (without := [r.name for r in repos if not r.extensions]):
             raise Refused(f"no text is indexed for {', '.join(without)}, only code")
         tests = {"no": False, "only": True}.get(ask.get("tests"))
-        if tests is not None and not entries.marks_tests():
-            raise Refused("--no-tests and --only-tests need a c80 newer than 0.10.0, one whose outline marks tests")
         try:
             symbols = entries.kinds(ask.get("symbols", ""))
         except KeyError as e:
@@ -224,9 +222,6 @@ class Worker:
             raise Refused(f"no {wanted} files are indexed there. Valid: {', '.join(indexed)}")
         self.embedder.load()  # Before the clock starts, or a cold start would spend the whole refresh budget.
         start = time.monotonic()
-        if tests is not None:
-            for repo in repos:
-                self.index.read_again_for_tests(repo.name)
         notes, faulty = self.refresh(repos, kind)
         notes += ([] if ask["repos"] else self.nested(repos[0], ask["cwd"]))
         folders = self.holding(folders, kind, faulty)

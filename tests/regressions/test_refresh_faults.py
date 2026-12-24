@@ -122,7 +122,7 @@ def test_a_c80_that_times_out_does_not_cost_every_later_search_the_same_wait(rep
     (repo.root / "note.md").write_text("hello")
     (repo.root / "a.rs").write_text("/// D.\npub fn a() {}\n")
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin/c80").write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo 0.10.0 && exit\nexec sleep 8\n")
+    (tmp_path / "bin/c80").write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo 0.11.0 && exit\nexec sleep 8\n")
     (tmp_path / "bin/c80").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setattr(entries, "C80_SECONDS", 1)

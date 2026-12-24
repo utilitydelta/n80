@@ -318,7 +318,6 @@ def tested_code(tmp_path, monkeypatch):
     write(repo, "a.rs", "fn real()\nfn other()\ntest seal")
     write(repo, "b_test.rs", "test seal")
     monkeypatch.setattr(entries, "check_c80", lambda: None)
-    monkeypatch.setattr(entries, "marks_tests", lambda: True)
     monkeypatch.setattr(entries, "code_entries", lambda root, names: {
         n: [entries.Entry("code", i, line, line, "", line.startswith("test")) for i, line in enumerate((root / n).read_text().splitlines(), 1)] for n in names})
     return daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
@@ -344,13 +343,6 @@ def test_a_restart_still_knows_the_tests(tested_code, tmp_path):
     assert [h["title"] for h in again.answer(asked("test seal", kind="code", tests="only"))["hits"]] == ["test seal"] * 2
 
 
-def test_a_c80_that_does_not_mark_tests_is_an_error_only_for_the_filters(tested_code, monkeypatch):
-    monkeypatch.setattr(entries, "marks_tests", lambda: False)
-    assert len(tested_code.answer(asked("test seal", kind="code"))["hits"]) == 4
-    for tests in ("no", "only"):
-        assert "need a c80 newer than 0.10.0" in tested_code.answer(asked("test seal", kind="code", tests=tests))["error"]
-
-
 def test_the_config_names_a_c80(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text('c80 = "~/built/c80"\n[repos.notes]\npath = "/a"\n')
     monkeypatch.setenv("N80_CONFIG", str(tmp_path / "config.toml"))
@@ -364,7 +356,6 @@ def every_kind(tmp_path, monkeypatch):
     write(repo, "a.rs", "function\nmethod\nstruct\nenum\nfield\nconstant")
     write(repo, "tests.rs", "function\nmethod\nstruct\nenum\nfield\nconstant")
     monkeypatch.setattr(entries, "check_c80", lambda: None)
-    monkeypatch.setattr(entries, "marks_tests", lambda: True)
     monkeypatch.setattr(entries, "code_entries", lambda root, names: {
         n: [entries.Entry("code", i, w, w, "", n == "tests.rs", w) for i, w in enumerate((root / n).read_text().splitlines(), 1)] for n in names})
     return daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
@@ -395,39 +386,6 @@ def test_a_restart_still_knows_the_kinds(every_kind, tmp_path):
     every_kind.answer(asked("struct", kind="code"))
     again = daemon.Worker(every_kind.settings, Embedder(), make_index(tmp_path))
     assert {h["title"] for h in again.answer(asked("struct", kind="code", symbols="fn"))["hits"]} == {"function", "method"}
-
-
-def test_code_indexed_before_c80_marked_tests_is_read_again_by_the_first_filter(tested_code, tmp_path, monkeypatch):
-    """Otherwise --no-tests would go on returning the tests in every file that had not changed since c80 was upgraded."""
-    marking = entries.code_entries
-    monkeypatch.setattr(entries, "marks_tests", lambda: False)
-    monkeypatch.setattr(entries, "code_entries", lambda root, names: {n: [e._replace(test=None) for e in es] for n, es in marking(root, names).items()})
-    before = tested_code.answer(asked("test seal", kind="code"))["hits"]
-    assert len(before) == 4 and all(h["test"] is None for h in before)
-
-    monkeypatch.setattr(entries, "marks_tests", lambda: True)
-    monkeypatch.setattr(entries, "code_entries", marking)
-    upgraded = daemon.Worker(tested_code.settings, Embedder(), make_index(tmp_path))
-    answer = upgraded.answer(asked("test seal", kind="code", tests="no"))
-    assert sorted(h["title"] for h in answer["hits"]) == ["fn other()", "fn real()"] and answer["notes"] == []
-
-    monkeypatch.setattr(entries, "code_entries", lambda *a: pytest.fail("read again though every test is marked"))
-    assert len(upgraded.answer(asked("test seal", kind="code", tests="only"))["hits"]) == 2
-
-
-@pytest.mark.parametrize("restarted", [False, True])
-@pytest.mark.parametrize("tests", ["no", "only"])
-def test_code_not_yet_read_again_is_left_out_with_a_note(tested_code, tmp_path, monkeypatch, tests, restarted):
-    """Nobody knows yet whether it is a test, and a guess would be a silently wrong answer."""
-    marking = entries.code_entries
-    monkeypatch.setattr(entries, "code_entries", lambda root, names: {n: [e._replace(test=None) for e in es] for n, es in marking(root, names).items()})
-    tested_code.answer(asked("test seal", kind="code"))
-    monkeypatch.setattr(entries, "code_entries", marking)
-    worker = daemon.Worker(tested_code.settings, Embedder(), make_index(tmp_path)) if restarted else tested_code
-    monkeypatch.setattr(daemon, "REFRESH_SECONDS", 0)  # One file, then no time for the other.
-    answer = worker.answer(asked("test seal", kind="code", tests=tests))
-    assert answer["notes"] == ["1 changed files in notes not indexed yet"]
-    assert len({h["path"] for h in answer["hits"]}) <= 1 and all(h["test"] is (tests == "only") for h in answer["hits"])
 
 
 def test_a_mended_config_clears_the_old_fault_and_its_wait(tmp_path):

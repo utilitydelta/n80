@@ -188,7 +188,7 @@ def test_a_code_file_whose_name_starts_with_a_dash_is_indexed(repo, index):
 def test_a_slow_c80_does_not_hold_a_search_past_the_budget(repo, worker, monkeypatch, tmp_path):
     (repo.root / "a.rs").write_text("/// D.\npub fn a() {}\n")
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin/c80").write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo 0.10.0 && exit\nexec sleep 8\n")
+    (tmp_path / "bin/c80").write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo 0.11.0 && exit\nexec sleep 8\n")
     (tmp_path / "bin/c80").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setattr(daemon, "REFRESH_SECONDS", 1.0)

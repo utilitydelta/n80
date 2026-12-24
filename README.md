@@ -18,7 +18,7 @@ Nothing leaves the machine. The model is downloaded once from Hugging Face.
 
 ## Install
 
-Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later, and `--no-tests` and `--only-tests` need the first release after that.
+Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.11.0 or later.
 
 ```sh
 uv tool install n80

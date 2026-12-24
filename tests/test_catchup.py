@@ -208,13 +208,13 @@ def test_an_old_fault_does_not_turn_a_refusal_into_no_results(repo, worker, monk
 
 def test_a_missing_c80_faults_the_repo_and_leaves_text_alone(repo, worker, monkeypatch):
     def missing():
-        raise entries.C80Unusable("c80 0.10.0 or later is needed")
+        raise entries.C80Unusable("c80 0.11.0 or later is needed")
     monkeypatch.setattr(entries, "check_c80", missing)
     write(repo, "a.rs", "x")
     write(repo, "note.md", "hello")
     answer = worker.answer(ask("hello"))
     assert (paths(answer), answer["notes"]) == (["note.md"], [])
-    assert "c80 0.10.0 or later" in worker.answer(ask("hello", kind="code"))["notes"][0]
+    assert "c80 0.11.0 or later" in worker.answer(ask("hello", kind="code"))["notes"][0]
     assert not worker.catchups["notes"].failed
 
 

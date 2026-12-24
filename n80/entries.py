@@ -9,7 +9,7 @@ from typing import NamedTuple
 from n80 import config
 from n80.chunks import split
 
-C80_MINIMUM = (0, 10, 0)
+C80_MINIMUM = (0, 11, 0)  # The first to mark tests.
 C80_SECONDS = 10
 
 # The names `c80 outline --kind` takes. Only here "fn" covers methods too: whoever describes code rarely knows which it is.
@@ -19,7 +19,6 @@ KINDS |= {name: {"function", "method", "constructor"} for name in ("fn", "func",
 KINDS |= {short: KINDS[name] for short, name in (("const", "constant"), ("var", "variable"), ("prop", "field"), ("property", "field"), ("mod", "module"))}
 
 _program = ""  # From the config. Empty is the c80 on PATH.
-_marks = False
 
 
 class Entry(NamedTuple):
@@ -28,7 +27,7 @@ class Entry(NamedTuple):
     title: str  # the heading, or the symbol's signature
     text: str  # what gets embedded
     summary: str  # what a hit shows
-    test: bool | None = False  # code that c80 calls test code, None if that c80 cannot say
+    test: bool = False  # code that c80 calls test code
     symbol: str = ""  # c80's kind, such as "method" or "struct"
 
 
@@ -67,9 +66,8 @@ def kinds(names: str) -> set[str]:
 
 
 def use_c80(program: str):
-    global _program, _marks
-    if program != _program:
-        _program, _marks = program, False
+    global _program
+    _program = program
 
 
 def _c80(*arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -91,16 +89,6 @@ def check_c80():
         raise C80Unusable(f"c80 {'.'.join(map(str, C80_MINIMUM))} or later is needed for `outline --comments`, found {found}")
 
 
-def marks_tests() -> bool:
-    """c80 0.10.0 says nothing about tests, and its silence looks like "not a test"."""
-    global _marks
-    try:
-        _marks = _marks or "isTest" in _c80("--help").stdout
-    except OSError:
-        pass
-    return _marks
-
-
 def code_entries(root: Path, names: list[str]) -> dict[str, list[Entry]]:
     """What c80 returned whole. A named file that is missing from the result is a hole in the index unless the caller reports it."""
     run = _c80("outline", *(f"./{name}" for name in names), "--all", "--depth", "6", "--json", "--comments", cwd=root)
@@ -112,6 +100,6 @@ def code_entries(root: Path, names: list[str]) -> dict[str, list[Entry]]:
                 continue
             name = str(Path(outline["file"]).resolve().relative_to(root.resolve()))
             found[name] = [e for s in _symbols(outline["symbols"]) if (e := _code_entry(s))]
+        return found
     except (ValueError, KeyError, TypeError) as e:
         raise ExtractionFailed(f"c80 outline: {(run.stderr or run.stdout).strip()[:300]}") from e
-    return found if marks_tests() else {name: [e._replace(test=None) for e in es] for name, es in found.items()}
