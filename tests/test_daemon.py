@@ -448,3 +448,14 @@ def test_a_repo_that_cannot_be_listed_does_not_stop_the_timer_for_the_others(tmp
     worker = daemon.Worker(Config({"bad": good._replace(name="bad", root=tmp_path / "bad"), "good": good}), Embedder(), make_index(tmp_path))
     assert worker.answer({"command": "sync", "repos": [], "cwd": "/", "changed": True}) == {"queued": ["bad", "good"]}
     assert worker.catchups["good"].todo == ["a.md"] and "git" in worker.faults["bad"]
+
+
+def test_repos_without_the_kind_that_was_asked_for_are_skipped_with_a_note(tested_code, tmp_path):
+    notes = make_repo(tmp_path / "wiki", name="wiki")
+    write(notes, "a.md", "test seal")
+    tested_code.configure(Config({**tested_code.settings.repos, "wiki": notes, "src": tested_code.settings.repos["notes"]._replace(name="src", extensions=[])}))
+    code = tested_code.answer(asked("test seal", kind="code", repos=["wiki", "notes"]))
+    assert {h["repo"] for h in code["hits"]} == {"notes"} and code["notes"] == ["no code is indexed for wiki"]
+    text = tested_code.answer(asked("test seal", kind="text", repos=["wiki", "src"]))
+    assert {h["repo"] for h in text["hits"]} == {"wiki"} and text["notes"] == ["no text is indexed for src, only code"]
+    assert "no code is indexed for wiki. Has code: notes, src" in tested_code.answer(asked("x", kind="code", repos=["wiki"]))["error"]

@@ -204,10 +204,14 @@ class Worker:
             raise Refused("the query is empty")
         if ask["limit"] < 1:
             raise Refused("-k must be at least 1")
-        if kind == "code" and (without := [r.name for r in repos if not r.code]):
-            raise Refused(f"no code is indexed for {', '.join(without)}. Has code: {', '.join(r.name for r in self.settings.repos.values() if r.code) or 'none'}")
-        if kind == "text" and (without := [r.name for r in repos if not r.extensions]):
-            raise Refused(f"no text is indexed for {', '.join(without)}, only code")
+        have = [r for r in repos if (r.code if kind == "code" else r.extensions)]
+        skipped = []
+        if without := ", ".join(r.name for r in repos if r not in have):
+            skipped = [f"no code is indexed for {without}" if kind == "code" else f"no text is indexed for {without}, only code"]
+        if not have:
+            others = ", ".join(r.name for r in self.settings.repos.values() if r.code) or "none"
+            raise Refused(skipped[0] + (f". Has code: {others}" if kind == "code" else ""))
+        repos = have
         tests = {"no": False, "only": True}.get(ask.get("tests"))
         try:
             symbols = entries.kinds(ask.get("symbols", ""))
@@ -223,6 +227,7 @@ class Worker:
         self.embedder.load()  # Before the clock starts, or a cold start would spend the whole refresh budget.
         start = time.monotonic()
         notes, faulty = self.refresh(repos, kind)
+        notes += skipped
         notes += ([] if ask["repos"] else self.nested(repos[0], ask["cwd"]))
         folders = self.holding(folders, kind, faulty)
         refreshed = time.monotonic()
