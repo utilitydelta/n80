@@ -278,14 +278,37 @@ def test_on_linux_n80d_is_started_with_the_callers_settings(monkeypatch, tmp_pat
     """systemd starts it with an environment of its own. What is not handed over is lost, and n80d would read other files."""
     (tmp_path / "systemd-run").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/given\n')
     (tmp_path / "systemd-run").chmod(0o755)
-    given = {"N80_CONFIG": "/a/config.toml", "N80_STATE": "/a/state", "N80_IDLE_SECONDS": "7", "PATH": f"{tmp_path}:/usr/bin:/bin"}
+    given = {"N80_CONFIG": "/a/config.toml", "N80_STATE": "/a/state", "N80_IDLE_SECONDS": "7", "CUDA_VISIBLE_DEVICES": "1",
+             "HF_HOME": "/a/models", "https_proxy": "http://proxy", "PATH": f"{tmp_path}:/usr/bin:/bin"}
     for name, value in given.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HF_TOKEN", "secret")
     monkeypatch.setattr(machine, "MAC", False)
     machine.launch(["python", "-m", "n80.daemon"], tmp_path / "log")
     lines = (tmp_path / "given").read_text().splitlines()
     assert {f"--setenv={k}={v}" for k, v in given.items()} <= set(lines)
     assert lines[-3:] == ["python", "-m", "n80.daemon"]
+    assert "secret" not in "".join(lines), "every user of the machine can read a command line"
+    assert (tmp_path / "log").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("mode, refused", [(0o700, False), (0o755, False), (0o775, True), (0o777, True)])
+def test_a_state_folder_others_can_write_to_is_refused(tmp_path, monkeypatch, mode, refused):
+    """They could put their own socket or log there."""
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state").chmod(mode)
+    monkeypatch.setenv("N80_STATE", str(tmp_path / "state"))
+    if refused:
+        with pytest.raises(PermissionError, match="chmod 700"):
+            config.state_dir()
+    else:
+        assert config.state_dir() == tmp_path / "state"
+
+
+def test_a_state_folder_of_somebody_else_is_refused(monkeypatch):
+    monkeypatch.setenv("N80_STATE", "/usr")
+    with pytest.raises(PermissionError, match="/usr"):
+        config.state_dir()
 
 
 @pytest.fixture
@@ -390,3 +413,29 @@ def test_code_indexed_before_c80_marked_tests_is_read_again_by_the_first_filter(
 
     monkeypatch.setattr(entries, "code_entries", lambda *a: pytest.fail("read again though every test is marked"))
     assert len(upgraded.answer(asked("test seal", kind="code", tests="only"))["hits"]) == 2
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@pytest.mark.parametrize("tests", ["no", "only"])
+def test_code_not_yet_read_again_is_left_out_with_a_note(tested_code, tmp_path, monkeypatch, tests, restarted):
+    """Nobody knows yet whether it is a test, and a guess would be a silently wrong answer."""
+    marking = entries.code_entries
+    monkeypatch.setattr(entries, "code_entries", lambda root, names: {n: [e._replace(test=None) for e in es] for n, es in marking(root, names).items()})
+    tested_code.answer(asked("test seal", kind="code"))
+    monkeypatch.setattr(entries, "code_entries", marking)
+    worker = daemon.Worker(tested_code.settings, Embedder(), make_index(tmp_path)) if restarted else tested_code
+    monkeypatch.setattr(daemon, "REFRESH_SECONDS", 0)  # One file, then no time for the other.
+    answer = worker.answer(asked("test seal", kind="code", tests=tests))
+    assert answer["notes"] == ["1 changed files in notes not indexed yet"]
+    assert len({h["path"] for h in answer["hits"]}) <= 1 and all(h["test"] is (tests == "only") for h in answer["hits"])
+
+
+def test_a_mended_config_clears_the_old_fault_and_its_wait(tmp_path):
+    good = make_repo(tmp_path / "notes")
+    write(good, "a.md", "hello")
+    worker = daemon.Worker(Config({"notes": good._replace(root=tmp_path / "wrong")}), Embedder(), make_index(tmp_path))
+    worker.catchups["notes"].due = True
+    worker.work(0.0)
+    assert worker.faults and worker.retries
+    worker.configure(Config({"notes": good}))
+    assert not worker.faults and worker.work(0.0) == 0.0

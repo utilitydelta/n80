@@ -31,12 +31,19 @@ CREATE TABLE IF NOT EXISTS deaths (repo TEXT, path TEXT, size INTEGER, changed I
 """
 
 
+UNKNOWN = -1  # Indexed through a c80 that did not mark tests. Matches neither filter.
+
+
 class Indexed(NamedTuple):
     signature: files.Signature
     kind: str
     vectors: np.ndarray  # One row of length 1 per entry.
-    tests: np.ndarray  # One bool per entry. False also if c80 could not say, see read_again_for_tests.
+    tests: np.ndarray  # 1, 0, or UNKNOWN per entry.
     symbols: np.ndarray  # One name per entry, "" for text.
+
+
+def _tests(found: Iterable[bool | None]) -> np.ndarray:
+    return np.array([UNKNOWN if test is None else test for test in found], dtype=np.int8)
 
 
 def _unit(vectors: list[list[float]]) -> np.ndarray:
@@ -83,7 +90,7 @@ class Index:
         for repo, path, kind, *signature in self.db.execute("SELECT repo, path, kind, size, changed FROM files"):
             vectors = np.frombuffer(b"".join(blobs.pop((repo, path), [])), dtype=np.float16).astype(np.float32)
             self.files[repo][path] = Indexed(tuple(signature), kind, vectors.reshape(-1, profile.VECTOR_SIZE),
-                                              np.array(tests[repo, path], dtype=bool), np.array(symbols[repo, path], dtype=str))
+                                              _tests(tests[repo, path]), np.array(symbols[repo, path], dtype=str))
 
     def pending(self, repo: Repo) -> files.Diff:
         return self.compare(repo, files.listing(repo.root, repo.extensions + repo.code, repo.exclude))
@@ -113,7 +120,9 @@ class Index:
         """Code indexed through a c80 that did not mark tests counts as changed, whatever the disk says."""
         paths = [path for (path,) in self.db.execute("SELECT DISTINCT path FROM entries JOIN files USING (repo, path) "
                                                      "WHERE repo = ? AND files.kind = 'code' AND test IS NULL", (repo,))]
-        self.db.executemany("UPDATE files SET size = -1 WHERE repo = ? AND path = ?", [(repo, path) for path in paths])
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.executemany("UPDATE files SET size = -1 WHERE repo = ? AND path = ?", [(repo, path) for path in paths])
         for path in paths:
             self.files[repo][path] = self.files[repo][path]._replace(signature=(-1, 0))
 
@@ -148,7 +157,7 @@ class Index:
                 (repo, path, n, uuid.uuid5(uuid.NAMESPACE_URL, f"{repo}/{path}#{n} {e.text}").hex[:10],
                  e.line, e.title, e.text, e.summary, row.astype(np.float16).tobytes(), e.test, e.symbol)
                 for n, (e, row) in enumerate(zip(found, rows, strict=True))])
-        self.files[repo][path] = Indexed(signature, kind, rows, np.array([e.test for e in found], dtype=bool),
+        self.files[repo][path] = Indexed(signature, kind, rows, _tests(e.test for e in found),
                                           np.array([e.symbol for e in found], dtype=str))
 
     def search(self, vector: list[float], folders: dict[str, str], kind: str, limit: int, extensions: list[str] = [],

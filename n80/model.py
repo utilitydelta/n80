@@ -11,9 +11,9 @@ class Model:
         gpu = getattr(torch, machine.GPU)
         self.device = machine.GPU if gpu.is_available() else "cpu"
         if self.device == "mps":
-            torch.mps.set_per_process_memory_fraction(machine.GPU_LIMIT / torch.mps.recommended_max_memory())
+            torch.mps.set_per_process_memory_fraction(min(1.0, machine.GPU_LIMIT / torch.mps.recommended_max_memory()))
         elif self.device == "cuda":
-            torch.cuda.set_per_process_memory_fraction(machine.GPU_LIMIT / torch.cuda.get_device_properties(0).total_memory)
+            torch.cuda.set_per_process_memory_fraction(min(1.0, machine.GPU_LIMIT / torch.cuda.get_device_properties(0).total_memory))
         dtype = getattr(torch, machine.DTYPE if self.device != "cpu" else "float32")
 
         def load(local: bool):

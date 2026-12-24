@@ -27,6 +27,9 @@ def state_dir() -> Path:
     """Short on purpose: a unix socket path has to fit in 104 bytes on a Mac."""
     path = Path(os.environ.get("N80_STATE", "~/.local/state/n80")).expanduser()
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    found = path.stat()
+    if found.st_uid != os.getuid() or found.st_mode & 0o022:
+        raise PermissionError(f"{path} has to be yours, and writable by nobody else. Try chmod 700, or name another folder in N80_STATE")
     return path
 
 

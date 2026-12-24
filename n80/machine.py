@@ -9,10 +9,11 @@ from pathlib import Path
 MAC = sys.platform == "darwin"
 
 GPU = "mps" if MAC else "cuda"
-# float16 matched float32 on the CPU to five decimals on an M1 Pro, bfloat16 to three (eval/vector_check.py).
-DTYPE = "float16" if MAC else "bfloat16"
+# Matched float32 on the CPU to five decimals on an M1 Pro, bfloat16 to three (eval/vector_check.py). NVIDIA cards before Ampere have no bfloat16.
+DTYPE = "float16"
 # Entries per GPU batch. A search waits for at most one. On an M1 Pro 4 was also the fastest of 4, 8, 16 and 32.
-BATCH = 4 if MAC else 64
+# More may well be faster on CUDA. Measure the memory of the densest batch against GPU_LIMIT before raising it.
+BATCH = 4
 IDLE_SECONDS = 5 * 60 if MAC else 15 * 60
 # The Mac peaked at 3.3 GB over 2,400 mixed chunks (eval/memory_growth.py), and at 4.3 GB on the densest text that fits a batch.
 FOOTPRINT_LIMIT = 4_500_000_000 if MAC else 6_000_000_000
@@ -48,13 +49,19 @@ def _sandboxed() -> bool:
     return MAC and ctypes.CDLL("/usr/lib/libSystem.dylib").sandbox_check(os.getpid(), None, 0) != 0
 
 
+# What n80d and the model download need from the caller's environment. No tokens: a command line is public.
+_HANDED_OVER = {"PATH", "CUDA_VISIBLE_DEVICES", "HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "HF_ENDPOINT", "XDG_CACHE_HOME",
+                "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
+
+
 def launch(command: list[str], log: Path):
     """Start n80d so that it outlives the caller and owes it nothing."""
+    log.touch(mode=0o600)
     if not MAC:
         subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
                         "-p", "OOMScoreAdjust=500", "-p", f"StandardError=append:{log}",
                         "-p", f"WorkingDirectory={Path(__file__).parent.parent}",
-                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("N80_") or k == "PATH"), *command], check=True)
+                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("N80_") or k in _HANDED_OVER), *command], check=True)
         return
     # A child inherits its parent's sandbox for life. Started from a sandboxed agent, n80d would carry that
     # agent's limits into every other agent's search.

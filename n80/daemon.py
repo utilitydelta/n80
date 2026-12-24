@@ -72,9 +72,9 @@ class Worker:
     def __init__(self, settings: config.Config, embedder: Embedder, index):
         self.embedder, self.index = embedder, index
         self.known: dict[str, Catchup] = {}  # Also of repos the current config does not name: what was queued for them is still done.
-        self.configure(settings)
         self.faults: dict[str, str] = {}
         self.retries: dict[str, tuple[int, float]] = {}  # attempts so far, and when the next one is due
+        self.configure(settings)
 
     def configure(self, settings: config.Config):
         """Callers may take turns with different configs. What was queued or half done for a repo stays, unless the repo itself changed."""
@@ -86,6 +86,7 @@ class Worker:
             if old is None or old.repo != repo:
                 self.known[name] = Catchup(self.index, repo)
                 self.known[name].due = old is not None and old.busy()
+                self.caught_up(name)
         self.catchups = {name: self.known[name] for name in settings.repos}
 
     def repos(self, names: list[str], cwd: str) -> list[Repo]:
