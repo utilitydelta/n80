@@ -6,11 +6,12 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from n80 import config
+from n80 import config, machine
 from n80.chunks import split
 
 C80_MINIMUM = (0, 11, 0)  # The first to mark tests.
 C80_SECONDS = 10
+C80_IDLE_MS = "120000"  # For a daemon that n80 is the first to need. By itself it stays for half an hour, with its language servers.
 
 # The names `c80 outline --kind` takes. Only here "fn" covers methods too: whoever describes code rarely knows which it is.
 KINDS = {name: {name} for name in ("struct", "enum", "trait", "type", "class", "interface", "method", "constructor",
@@ -73,8 +74,9 @@ def use_c80(program: str):
 def _c80(*arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     # c80 reuses any running daemon of its own version, so a build of the same version would be answered by the installed one.
     own = {"C80_RUNTIME_DIR": str(config.state_dir() / "c80")} if _program else {}
+    own["C80_IDLE_MS"] = os.environ.get("C80_IDLE_MS", C80_IDLE_MS)
     try:
-        return subprocess.run([_program or "c80", *arguments], cwd=cwd, capture_output=True, text=True, timeout=C80_SECONDS, env=os.environ | own)
+        return subprocess.run(machine.apart([_program or "c80", *arguments]), cwd=cwd, capture_output=True, text=True, timeout=C80_SECONDS, env=os.environ | own)
     except subprocess.TimeoutExpired as e:
         raise ExtractionFailed(f"c80 {arguments[0]} took over {C80_SECONDS}s") from e
 

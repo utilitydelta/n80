@@ -4,7 +4,7 @@ Search notes and code comments by meaning, from any number of coding agents at o
 
 Agents already have `rg` for words they know and [`c80`](https://github.com/utilitydelta/column-80) for symbols they can name. `n80` is for what they can only describe: "why did we drop the two-phase handover", "the function that decides when a batch is full".
 
-**Alpha.** Built and tested on an Apple Silicon Mac. The Linux path (NVIDIA GPU, systemd) is written, and its tests pass without a GPU, but it has not been run on real hardware. No Windows. The index format and the model may still change, and either one means indexing again.
+**Alpha.** Built and tested on an Apple Silicon Mac, and run on Linux with an NVIDIA RTX 5080 and systemd. No Windows. The index format and the model may still change, and either one means indexing again.
 
 ## Why a daemon
 
@@ -92,11 +92,12 @@ n80 status
 | 2 | The request was wrong, and the message says how |
 | 75 | Not available. Use `rg` |
 
-The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 chunks a second.
+The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 chunks a second, on an RTX 5080 at about 95.
 
 ## Limits
 
 - The index is held in memory: about 130 MB for 17,000 entries. Past 100,000 on a 16 GB machine, watch `n80 status`.
+- Indexing code needs memory for `c80` too, which starts a language server for each project it finds. One repo needed 18 of them and 14 GB. On Linux it may take half the machine's memory. It leaves after two idle minutes.
 - Files over 5 MB are named in a note, not indexed.
 - A repo taken out of the config by hand stays in the index file until `n80 repo remove NAME`.
 - On a Mac, `n80d` cannot be started from inside a sandbox, unless launchd does it: `n80 service install`.

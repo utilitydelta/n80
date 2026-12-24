@@ -96,6 +96,8 @@ def _print_hits(answer: dict):
 def _print_status(answer: dict):
     print(f"n80d {answer['pid']} up {answer['up_s']}s  model {answer['model']}  "
           f"{answer['footprint_gb']:.1f} GB now, {answer['peak_gb']:.1f} GB peak, {answer['limit_gb']:.1f} GB limit")
+    if killed := answer.get("killed"):
+        print(f"n80d {killed} was killed or crashed. `n80 sync` continues what it had not indexed")
     for row in answer["repos"]:
         print(f"{row['repo']:28} {row['files']:6} files {row['entries']:7} entries {row.get('pending', '?'):>6} pending"
               f"{'  syncing' if row['syncing'] else ''}{'  FAULT: ' + row['fault'] if row['fault'] else ''}")

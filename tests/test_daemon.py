@@ -1,6 +1,7 @@
 import json
 import os
 import queue
+import signal
 import socket
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from n80 import config, daemon, entries, machine
+from n80 import cli, config, daemon, entries, machine
 from n80.config import Config, Repo
 from rig import LONG, Embedder, ask as asked, embed, make_index, make_repo, paths, write
 
@@ -290,6 +291,59 @@ def test_on_linux_n80d_is_started_with_the_callers_settings(monkeypatch, tmp_pat
     assert lines[-3:] == ["python", "-m", "n80.daemon"]
     assert "secret" not in "".join(lines), "every user of the machine can read a command line"
     assert (tmp_path / "log").stat().st_mode & 0o777 == 0o600
+
+
+def test_on_linux_what_c80_starts_does_not_count_towards_the_limit_of_n80d(monkeypatch, tmp_path):
+    """c80 leaves a daemon and its language servers running. Under n80d's limit they got it killed on its first large repo."""
+    (tmp_path / "systemd-run").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/given\n')
+    (tmp_path / "systemd-run").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setattr(machine, "MAC", False)
+    monkeypatch.delenv(machine.LIMITED, raising=False)
+    assert machine.apart(["c80", "outline"]) == ["c80", "outline"], "only n80d has a limit to get away from"
+    machine.launch(["python"], tmp_path / "log")
+    assert f"--setenv={machine.LIMITED}=1" in (tmp_path / "given").read_text().splitlines()
+    monkeypatch.setenv(machine.LIMITED, "1")
+    command = machine.apart(["c80", "outline"])
+    assert command[0] == "systemd-run" and "--scope" in command and command[-2:] == ["c80", "outline"]
+    assert any(part.startswith("MemoryMax=") for part in command), "it needs a limit of its own"
+
+
+@pytest.mark.skipif(machine.MAC or subprocess.run(["sh", "-c", "systemctl --user show-environment"], capture_output=True).returncode != 0, reason="systemd")
+def test_a_real_n80d_scope_is_outside_the_service_that_starts_it():
+    code = ("import subprocess; from n80 import machine; from pathlib import Path; here = Path('/proc/self/cgroup').read_text(); "
+            "print(here != subprocess.run(machine.apart(['cat', '/proc/self/cgroup']), capture_output=True, text=True, check=True).stdout)")
+    run = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--wait", "--pipe", "-p", "MemoryMax=500M", f"--setenv={machine.LIMITED}=1",
+                          "-p", f"WorkingDirectory={Path(daemon.__file__).parent.parent}", sys.executable, "-c", code], capture_output=True, text=True)
+    assert run.stdout == "True\n", run.stderr
+
+
+@pytest.mark.parametrize("how, told", [(signal.SIGKILL, True), (signal.SIGTERM, False)])
+def test_status_says_when_the_last_n80d_was_killed_until_a_sync(monkeypatch, tmp_path, how, told):
+    """It used to come back with files pending, nothing running and no reason."""
+    (tmp_path / "config.toml").write_text(f'[repos.notes]\npath = "{make_repo(tmp_path / "notes").root}"\nextensions = [".md"]\n')
+    with tempfile.TemporaryDirectory(dir="/tmp") as state:
+        monkeypatch.setenv("N80_STATE", state)
+        monkeypatch.setenv("N80_CONFIG", str(tmp_path / "config.toml"))
+        started = []
+
+        def launch(command, log):
+            with open(log, "ab") as out:
+                started.append(subprocess.Popen(command, stderr=out))
+
+        monkeypatch.setattr(machine, "launch", launch)
+        try:
+            assert cli.request({"command": "status"})["killed"] == ""
+            started[0].send_signal(how)
+            started[0].wait()
+            first = str(started[0].pid) if told else ""
+            assert [cli.request({"command": "status"})["killed"] for _ in range(2)] == [first, first]
+            cli.request({"command": "sync", "repos": [], "changed": True})
+            assert cli.request({"command": "status"})["killed"] == ""
+        finally:
+            for process in started:
+                process.kill()
+                process.wait()
 
 
 @pytest.mark.parametrize("mode, refused", [(0o700, False), (0o755, False), (0o775, True), (0o777, True)])

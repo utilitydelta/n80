@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import TextIO
 
 from n80 import config, entries, files, machine, profile, service
 from n80.config import Repo
@@ -74,6 +75,7 @@ class Worker:
         self.known: dict[str, Catchup] = {}  # Also of repos the current config does not name: what was queued for them is still done.
         self.faults: dict[str, str] = {}
         self.retries: dict[str, tuple[int, float]] = {}  # attempts so far, and when the next one is due
+        self.killed = ""  # The pid of the n80d before this one, if it did not get to leave by itself. Until the next sync.
         self.configure(settings)
 
     def configure(self, settings: config.Config):
@@ -250,6 +252,7 @@ class Worker:
         queued = [r for r in repos if r.root.is_dir()]
         if missing := [str(r.root) for r in repos if ask["repos"] and r not in queued]:
             raise Refused(f"{', '.join(missing)} does not exist on this machine")
+        self.killed = ""
         for repo in queued:
             if ask.get("changed"):
                 try:
@@ -288,7 +291,7 @@ class Worker:
             rows.append(row)
         used, peak = machine.footprint(os.getpid())
         return {"pid": os.getpid(), "up_s": round(time.time() - STARTED), "model": self.embedder.model.device if self.embedder.model else "not loaded",
-                "footprint_gb": used / 1e9, "peak_gb": peak / 1e9, "limit_gb": machine.FOOTPRINT_LIMIT / 1e9, "repos": rows}
+                "footprint_gb": used / 1e9, "peak_gb": peak / 1e9, "limit_gb": machine.FOOTPRINT_LIMIT / 1e9, "killed": self.killed, "repos": rows}
 
     def answer(self, ask: dict) -> dict:
         try:
@@ -347,15 +350,25 @@ def main() -> int:
     state = config.state_dir()
     os.umask(0o077)
     given = machine.launchd_socket(service.SOCKET)
-    lock = open(state / "n80d.lock", "a")
+    lock = open(state / "n80d.lock", "a+")
     try:
         # Held until the process ends, however it ends. Whoever holds it owns the index, and the socket unless launchd does.
         # launchd would start us again at once, so then wait for the other one to finish.
         fcntl.flock(lock, fcntl.LOCK_EX if given else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 0
+    lock.seek(0)
+    killed = lock.read().strip()  # Whoever leaves by itself takes its pid out.
     lock.truncate(0)
     print(os.getpid(), file=lock, flush=True)
+    try:
+        return run(state, given, lock, killed)
+    except SystemExit:
+        lock.truncate(0)
+        raise
+
+
+def run(state: Path, given: socket.socket | None, lock: TextIO, killed: str) -> int:
     path = state / "n80d.sock"
     listener = given or listen(path)
     waiting: queue.PriorityQueue = queue.PriorityQueue(WAITING)
@@ -369,14 +382,19 @@ def main() -> int:
         turn_away(waiting, f"n80d cannot start: {type(e).__name__}: {e}")
         if not given:
             path.unlink(missing_ok=True)
+        lock.truncate(0)
         return 1
     log(f"n80d {os.getpid()} ready")
+    if killed:
+        log(f"n80d {killed} was killed or crashed")
+        worker.killed = killed
     serve(worker, waiting, loaded)
     worker.index.db.close()
     # In this order, so that a caller whose connection closes can start the next n80d at once.
     if not given:
         path.unlink(missing_ok=True)
     listener.close()
+    lock.truncate(0)
     lock.close()
     while not waiting.empty():
         waiting.get()[2].close()

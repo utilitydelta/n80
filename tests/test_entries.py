@@ -85,6 +85,16 @@ def test_a_c80_from_the_config_is_used_with_daemons_of_its_own(two_c80s):
     assert entries._c80("x").stdout == f"built {two_c80s}/state/c80\n"
 
 
+@pytest.mark.parametrize("given, expected", [(None, "120000"), ("7", "7")])
+def test_a_c80_daemon_that_n80_starts_does_not_stay_for_half_an_hour(two_c80s, monkeypatch, given, expected):
+    """Its language servers took 19 GB after one large repo."""
+    (two_c80s / "bin/c80").write_text('#!/bin/sh\necho "$C80_IDLE_MS"\n')
+    monkeypatch.delenv("C80_IDLE_MS")
+    if given:
+        monkeypatch.setenv("C80_IDLE_MS", given)
+    assert entries._c80("x").stdout == f"{expected}\n"
+
+
 def test_a_function_holds_its_doc_and_the_top_level_comments_of_its_body(root):
     [seal, _] = entries.code_entries(root, ["a.rs"])["a.rs"]
     assert seal.text == ("Decides when a batch is sealed.\nSecond line.\npub fn seal(size: usize) -> bool\n"

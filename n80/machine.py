@@ -19,6 +19,8 @@ IDLE_SECONDS = 5 * 60 if MAC else 15 * 60
 # The Mac peaked at 3.3 GB over 2,400 mixed chunks (eval/memory_growth.py), and at 4.3 GB on the densest text that fits a batch.
 FOOTPRINT_LIMIT = 4_500_000_000 if MAC else 6_000_000_000
 GPU_LIMIT = 4_000_000_000
+# Set for an n80d that systemd limits.
+LIMITED = "N80_LIMITED"
 
 # proc_pid_rusage(RUSAGE_INFO_V4): a 16-byte uuid, then 35 uint64 fields.
 _RUSAGE_V4 = 4
@@ -69,11 +71,21 @@ def launchd_socket(name: str) -> socket.socket | None:
     return socket.socket(fileno=fds[0])
 
 
+def apart(command: list[str]) -> list[str]:
+    """The command, outside n80d's memory limit and within one of its own.
+
+    c80 leaves a daemon running, with a language server for each project it finds. One repo needed 18 of them and 14 GB."""
+    if LIMITED not in os.environ:
+        return command
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=50%", "-p", "MemorySwapMax=0", "--", *command]
+
+
 def launch(command: list[str], log: Path):
     """Start n80d so that it outlives the caller and owes it nothing."""
     log.touch(mode=0o600)
     if not MAC:
-        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
+        # MemoryMax counts every process n80d starts, so what may grow is started through apart().
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--setenv={LIMITED}=1", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
                         "-p", "OOMScoreAdjust=500", "-p", f"StandardError=append:{log}",
                         "-p", f"WorkingDirectory={Path(__file__).parent.parent}",
                         *(f"--setenv={k}={v}" for k, v in handed_over().items()), *command], check=True)
