@@ -10,7 +10,7 @@ from n80 import files
 def repo(tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     (tmp_path / ".gitignore").write_text("ignored.md\n")
-    for name in ("tracked.md", "deleted.md", "ignored.md", ".index.md", "code.rs", "sp ace\u00e9.md"):
+    for name in ("tracked.md", "deleted.md", "ignored.md", "code.rs", "sp ace\u00e9.md"):
         (tmp_path / name).write_text(name)
     subprocess.run(["git", "-C", tmp_path, "add", "tracked.md", "deleted.md"], check=True)
     (tmp_path / "deleted.md").unlink()

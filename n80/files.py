@@ -44,9 +44,6 @@ def listing(root: Path, extensions: list[str], exclude: list[str] = ()) -> dict[
         raise ListingFailed(run.stderr.strip())
     found = {}
     for name in filter(None, run.stdout.split("\0")):
-        # Folder summaries from a retired generator.
-        if name.rsplit("/", 1)[-1] == ".index.md":
-            continue
         if found_now := signature(root / name):
             found[name] = found_now
     return found

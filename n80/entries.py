@@ -28,7 +28,7 @@ class Entry(NamedTuple):
     title: str  # the heading, or the symbol's signature
     text: str  # what gets embedded
     summary: str  # what a hit shows
-    test: bool = False  # code that c80 calls test code
+    test: bool | None = False  # code that c80 calls test code, None if that c80 cannot say
     symbol: str = ""  # c80's kind, such as "method" or "struct"
 
 
@@ -52,15 +52,18 @@ def _symbols(symbols: list[dict]):
 
 
 def _code_entry(symbol: dict) -> Entry | None:
-    doc, body = symbol.get("docText") or "", symbol.get("bodyComments") or ""
-    if isinstance(body, list):
-        body = "\n".join(c if isinstance(c, str) else c["text"] for c in body)
+    doc = symbol.get("docText") or ""
     signature = symbol.get("signature") or symbol["qualifiedName"]
     # An undocumented field or type says nothing about intent. An undocumented function still has a signature.
     if not doc and symbol["kind"] not in ("function", "method"):
         return None
     return Entry("code", symbol.get("defLine") or symbol["startLine"], signature,
-                 "\n".join(filter(None, (doc, signature, body))), symbol.get("doc") or "", symbol.get("isTest") is True, symbol["kind"])
+                 "\n".join(filter(None, (doc, signature, *symbol.get("bodyComments", [])))), symbol.get("doc") or "", symbol.get("isTest") is True, symbol["kind"])
+
+
+def kinds(names: str) -> set[str]:
+    """The kinds c80 gives symbols, from what a caller wrote after --kind. KeyError names the first one that is not valid."""
+    return set().union(*(KINDS[name.strip().lower()] for name in names.split(","))) if names else set()
 
 
 def use_c80(program: str):
@@ -109,6 +112,6 @@ def code_entries(root: Path, names: list[str]) -> dict[str, list[Entry]]:
                 continue
             name = str(Path(outline["file"]).resolve().relative_to(root.resolve()))
             found[name] = [e for s in _symbols(outline["symbols"]) if (e := _code_entry(s))]
-        return found
     except (ValueError, KeyError, TypeError) as e:
         raise ExtractionFailed(f"c80 outline: {(run.stderr or run.stdout).strip()[:300]}") from e
+    return found if marks_tests() else {name: [e._replace(test=None) for e in es] for name, es in found.items()}

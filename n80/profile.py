@@ -8,7 +8,7 @@ CHUNK_CHARS = 1500
 CHUNK_OVERLAP = 200
 # The most text the model is ever given at once. 120,000 characters ran an M1 Pro out of GPU memory.
 MAX_CHARS = 8000
-INDEX = "harrier06_v1"  # The file the index is kept in. Give it a new name when the splitting or extraction code changes.
+INDEX = "harrier06_v1"  # The file the index is kept in. Give it a new name when the splitting code, the extraction code or its tables change.
 
 # Queries carry an instruction, documents never do.
 SEARCH_PREFIX = "Instruct: Given a question, retrieve notes or transcripts that answer it\nQuery: "

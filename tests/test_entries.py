@@ -101,3 +101,8 @@ def test_each_entry_knows_what_it_is(root):
                                "/// C.\npub enum E {\n    /// D.\n    V,\n}\n\n/// F.\npub trait T {}\n\n/// G.\npub const K: u8 = 1;\n\nfn free() {}\n")
     found = entries.code_entries(root, ["d.rs"])["d.rs"]
     assert [e.symbol for e in sorted(found)] == ["struct", "field", "method", "enum", "field", "trait", "constant", "function"]
+
+
+def test_a_c80_that_does_not_mark_tests_leaves_them_unknown(root, monkeypatch):
+    monkeypatch.setattr(entries, "marks_tests", lambda: False)
+    assert [e.test for e in entries.code_entries(root, ["a.rs"])["a.rs"]] == [None, None]

@@ -35,7 +35,7 @@ class Indexed(NamedTuple):
     signature: files.Signature
     kind: str
     vectors: np.ndarray  # One row of length 1 per entry.
-    tests: np.ndarray  # One bool per entry.
+    tests: np.ndarray  # One bool per entry. False also if c80 could not say, see read_again_for_tests.
     symbols: np.ndarray  # One name per entry, "" for text.
 
 
@@ -109,6 +109,14 @@ class Index:
         self.db.execute("DELETE FROM files WHERE repo = ? AND path = ?", (repo, path))
         self.db.execute("DELETE FROM deaths WHERE repo = ? AND path = ?", (repo, path))
 
+    def read_again_for_tests(self, repo: str):
+        """Code indexed through a c80 that did not mark tests counts as changed, whatever the disk says."""
+        paths = [path for (path,) in self.db.execute("SELECT DISTINCT path FROM entries JOIN files USING (repo, path) "
+                                                     "WHERE repo = ? AND files.kind = 'code' AND test IS NULL", (repo,))]
+        self.db.executemany("UPDATE files SET size = -1 WHERE repo = ? AND path = ?", [(repo, path) for path in paths])
+        for path in paths:
+            self.files[repo][path] = self.files[repo][path]._replace(signature=(-1, 0))
+
     def batch_begins(self, repo: str, path: str, signature: files.Signature):
         """Counted down again by batch_ends, so what stays is how often n80d died inside a batch of this version of the file."""
         self.db.execute("INSERT INTO deaths VALUES (?, ?, ?, ?, 1) ON CONFLICT (repo, path) DO UPDATE SET size = excluded.size, changed = excluded.changed, "
@@ -158,20 +166,22 @@ class Index:
                 if kind == "text":
                     top = [scores.argmax()]
                 else:
-                    kept = np.ones(len(scores), dtype=bool) if tests is None else file.tests == tests
+                    wanted = np.ones(len(scores), dtype=bool)
+                    if tests is not None:
+                        wanted &= file.tests == tests
                     if symbols:
-                        kept = kept & np.isin(file.symbols, list(symbols))
-                    kept = np.flatnonzero(kept)
+                        wanted &= np.isin(file.symbols, list(symbols))
+                    kept = np.flatnonzero(wanted)
                     top = kept[np.argsort(-scores[kept])[:limit]]
                 best += [(float(scores[n]), repo, path, int(n)) for n in top]
         return [self._hit(repo, path, n) | {"score": score} for score, repo, path, n in heapq.nlargest(limit, best)]
 
     def _hit(self, repo: str, path: str, n: int) -> dict:
-        row = self.db.execute("SELECT key, line, title, text, summary, test, symbol FROM entries WHERE repo = ? AND path = ? AND n = ?", (repo, path, n)).fetchone()
-        *row, test, symbol = row
+        key, line, title, text, summary, test, symbol = self.db.execute(
+            "SELECT key, line, title, text, summary, test, symbol FROM entries WHERE repo = ? AND path = ? AND n = ?", (repo, path, n)).fetchone()
         kind = self.files[repo][path].kind
-        return {"repo": repo, "path": path, "file": f"{repo}/{path}", "kind": kind,
-                **dict(zip(("key", "line", "title", "text", "summary"), row, strict=True)), **({"test": bool(test), "symbol": symbol} if kind == "code" else {})}
+        hit = {"repo": repo, "path": path, "file": f"{repo}/{path}", "kind": kind, "key": key, "line": line, "title": title, "text": text, "summary": summary}
+        return hit | {"test": None if test is None else bool(test), "symbol": symbol} if kind == "code" else hit
 
     def show(self, key: str) -> dict | None:
         found = self.db.execute("SELECT repo, path, n FROM entries WHERE key = ?", (key,)).fetchone()

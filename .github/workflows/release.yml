@@ -34,10 +34,10 @@ jobs:
             exit 1
           fi
 
+      - uses: ./.github/actions/c80
+
       - name: Test
         run: |
-          rustup component add rust-analyzer
-          npm install -g @utilitydelta/c80
           uv venv
           uv pip install numpy pytest
           uv pip install --no-deps -e .

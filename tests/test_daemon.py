@@ -372,3 +372,21 @@ def test_a_restart_still_knows_the_kinds(every_kind, tmp_path):
     every_kind.answer(asked("struct", kind="code"))
     again = daemon.Worker(every_kind.settings, Embedder(), make_index(tmp_path))
     assert {h["title"] for h in again.answer(asked("struct", kind="code", symbols="fn"))["hits"]} == {"function", "method"}
+
+
+def test_code_indexed_before_c80_marked_tests_is_read_again_by_the_first_filter(tested_code, tmp_path, monkeypatch):
+    """Otherwise --no-tests would go on returning the tests in every file that had not changed since c80 was upgraded."""
+    marking = entries.code_entries
+    monkeypatch.setattr(entries, "marks_tests", lambda: False)
+    monkeypatch.setattr(entries, "code_entries", lambda root, names: {n: [e._replace(test=None) for e in es] for n, es in marking(root, names).items()})
+    before = tested_code.answer(asked("test seal", kind="code"))["hits"]
+    assert len(before) == 4 and all(h["test"] is None for h in before)
+
+    monkeypatch.setattr(entries, "marks_tests", lambda: True)
+    monkeypatch.setattr(entries, "code_entries", marking)
+    upgraded = daemon.Worker(tested_code.settings, Embedder(), make_index(tmp_path))
+    answer = upgraded.answer(asked("test seal", kind="code", tests="no"))
+    assert sorted(h["title"] for h in answer["hits"]) == ["fn other()", "fn real()"] and answer["notes"] == []
+
+    monkeypatch.setattr(entries, "code_entries", lambda *a: pytest.fail("read again though every test is marked"))
+    assert len(upgraded.answer(asked("test seal", kind="code", tests="only"))["hits"]) == 2

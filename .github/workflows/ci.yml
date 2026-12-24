@@ -27,20 +27,7 @@ jobs:
         with:
           node-version: 24
 
-      # Code comments come from c80, which asks rust-analyzer about Rust.
-      # From source until a release marks tests. After that: npm install -g @utilitydelta/c80
-      - name: Install c80
-        run: |
-          rustup component add rust-analyzer
-          git clone -q https://github.com/utilitydelta/column-80 "$RUNNER_TEMP/column-80"
-          cd "$RUNNER_TEMP/column-80"
-          git checkout -q 36f8030aa7fc79745a5d2e85e059b8c068c7b6f9
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build:cli
-          mkdir -p "$HOME/.local/bin"
-          ln -s "$PWD/dist/c80.cjs" "$HOME/.local/bin/c80"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          dist/c80.cjs --version
+      - uses: ./.github/actions/c80
 
       # Without torch, which also proves that the client and the tests do not need it.
       - name: Install

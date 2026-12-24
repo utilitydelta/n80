@@ -1,0 +1,19 @@
+# Code comments come from c80, which asks rust-analyzer about Rust.
+# Built from source until a c80 release marks tests. After that: npm install -g @utilitydelta/c80
+name: Install c80
+description: Puts c80 and rust-analyzer on PATH
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup component add rust-analyzer
+        git clone -q https://github.com/utilitydelta/column-80 "$RUNNER_TEMP/column-80"
+        cd "$RUNNER_TEMP/column-80"
+        git checkout -q 36f8030aa7fc79745a5d2e85e059b8c068c7b6f9
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run build:cli
+        mkdir -p "$HOME/.local/bin"
+        ln -s "$PWD/dist/c80.cjs" "$HOME/.local/bin/c80"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        dist/c80.cjs --version

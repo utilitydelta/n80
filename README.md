@@ -4,7 +4,7 @@ Search notes and code comments by meaning, from any number of coding agents at o
 
 Agents already have `rg` for words they know and [`c80`](https://github.com/utilitydelta/column-80) for symbols they can name. `n80` is for what they can only describe: "why did we drop the two-phase handover", "the function that decides when a batch is full".
 
-**Alpha.** Used daily on an Apple Silicon Mac. The Linux path (NVIDIA GPU, systemd) is written but has not been run on real hardware. No Windows. The index format and the model may still change, and either one means indexing again.
+**Alpha.** Built and tested on an Apple Silicon Mac. The Linux path (NVIDIA GPU, systemd) is written, and its tests pass without a GPU, but it has not been run on real hardware. No Windows. The index format and the model may still change, and either one means indexing again.
 
 ## Why a daemon
 
@@ -18,7 +18,7 @@ Nothing leaves the machine. The model is downloaded once from Hugging Face.
 
 ## Install
 
-Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later, and leaving tests out needs the first release after that.
+Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and git. Searching code also needs `c80` 0.10.0 or later, and `--no-tests` and `--only-tests` need the first release after that.
 
 ```sh
 uv tool install n80
@@ -54,6 +54,16 @@ n80 status
 `--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer. A code hit that is a test says so, by the same rules as `c80 callers --no-tests`.
 
 `--kind` takes the names `c80 outline --kind` does, and `fn` covers methods too. Use it when you know what you are after, because a wrong kind hides the answer. The variants of an enum are `field`. A function is found by its doc comment, its signature and the comments at the top level of its body.
+
+To have your agents use it, put something like this in `AGENTS.md` or `CLAUDE.md`:
+
+```md
+- Know the word? `rg`. Know the symbol? `c80`. Can only describe it? `n80`.
+- `n80 search "<question>"` for notes and decisions, `n80 code "<what it does>" --no-tests` before writing a new helper.
+- Search two or three repos with `--in a,b`. One can crowd out another, so raise `-k` or ask each by itself when both sides matter.
+- `n80 code` finds the right area more often than the exact symbol. Confirm with `c80` or by reading the file.
+- Exit code 75 means it is not available. Use `rg` and carry on.
+```
 
 | Exit code | Meaning |
 |---|---|

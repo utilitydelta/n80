@@ -210,10 +210,10 @@ class Worker:
         tests = {"no": False, "only": True}.get(ask.get("tests"))
         if tests is not None and not entries.marks_tests():
             raise Refused("--no-tests and --only-tests need a c80 newer than 0.10.0, one whose outline marks tests")
-        names = [n.strip().lower() for n in ask["symbols"].split(",")] if ask.get("symbols") else []
-        if unknown := [n for n in names if n not in entries.KINDS]:
-            raise Refused(f"--kind does not know {', '.join(repr(n) for n in unknown)}. Valid: {', '.join(entries.KINDS)}")
-        symbols = set().union(*(entries.KINDS[n] for n in names))
+        try:
+            symbols = entries.kinds(ask.get("symbols", ""))
+        except KeyError as e:
+            raise Refused(f"--kind does not know {e}. Valid: {', '.join(entries.KINDS)}") from e
         folders = self.folders(ask["under"], repos)
         repos = [r for r in repos if r.name in folders]
         indexed = sorted({e for r in repos for e in (r.code if kind == "code" else r.extensions)})
@@ -223,6 +223,9 @@ class Worker:
             raise Refused(f"no {wanted} files are indexed there. Valid: {', '.join(indexed)}")
         self.embedder.load()  # Before the clock starts, or a cold start would spend the whole refresh budget.
         start = time.monotonic()
+        if tests is not None:
+            for repo in repos:
+                self.index.read_again_for_tests(repo.name)
         notes, faulty = self.refresh(repos, kind)
         notes += ([] if ask["repos"] else self.nested(repos[0], ask["cwd"]))
         folders = self.holding(folders, kind, faulty)

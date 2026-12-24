@@ -14,7 +14,7 @@ DTYPE = "float16" if MAC else "bfloat16"
 # Entries per GPU batch. A search waits for at most one. On an M1 Pro 4 was also the fastest of 4, 8, 16 and 32.
 BATCH = 4 if MAC else 64
 IDLE_SECONDS = 5 * 60 if MAC else 15 * 60
-# The Mac peaked at 3.3 GB over 2,400 mixed chunks (eval/memory_growth.py).
+# The Mac peaked at 3.3 GB over 2,400 mixed chunks (eval/memory_growth.py), and at 4.3 GB on the densest text that fits a batch.
 FOOTPRINT_LIMIT = 4_500_000_000 if MAC else 6_000_000_000
 GPU_LIMIT = 4_000_000_000
 
