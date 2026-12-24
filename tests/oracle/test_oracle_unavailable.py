@@ -56,7 +56,7 @@ def test_a_daemon_that_cannot_start_means_exit_75_use_rg(outcomes, case):
     assert p.stdout == "" and "rg" in p.stderr and "Traceback" not in p.stderr, p.stderr
 
 
-def test_a_relative_kb_config_is_relative_to_the_caller(outcomes):
+def test_a_relative_n80_config_is_relative_to_the_caller(outcomes):
     p = outcomes["relative config"]
     assert p.returncode == 0 and "notes" in p.stdout, (p.returncode, p.stdout, p.stderr)
 

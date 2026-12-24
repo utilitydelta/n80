@@ -40,8 +40,8 @@ def footprint(pid: int) -> tuple[int, int]:
             raise OSError(ctypes.get_errno(), f"proc_pid_rusage({pid}) failed")
         return usage.fields[_FOOTPRINT], usage.fields[_LIFETIME_MAX_FOOTPRINT]
     with open(f"/proc/{pid}/status") as f:
-        n80 = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in f) if k in ("VmRSS", "VmHWM")}
-    return n80["VmRSS"] * 1024, n80["VmHWM"] * 1024
+        kib = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in f) if k in ("VmRSS", "VmHWM")}
+    return kib["VmRSS"] * 1024, kib["VmHWM"] * 1024
 
 
 def _sandboxed() -> bool:
@@ -54,7 +54,7 @@ def launch(command: list[str], log: Path):
         subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
                         "-p", "OOMScoreAdjust=500", "-p", f"StandardError=append:{log}",
                         "-p", f"WorkingDirectory={Path(__file__).parent.parent}",
-                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("KB_") or k == "PATH"), *command], check=True)
+                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("N80_") or k == "PATH"), *command], check=True)
         return
     # A child inherits its parent's sandbox for life. Started from a sandboxed agent, n80d would carry that
     # agent's limits into every other agent's search.

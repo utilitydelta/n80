@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from n80 import config, daemon
+from n80 import config, daemon, machine
 from n80.config import Config, Repo
 from rig import LONG, Embedder, ask as asked, embed, make_index, make_repo, paths, write
 
@@ -272,3 +272,17 @@ def test_show_does_not_print_from_a_repo_that_left_the_config(tmp_path):
     assert worker.answer({"command": "show", "key": hit["key"]})["hit"]["text"] == "hello"
     worker.configure(Config({}))
     assert "no entry" in worker.answer({"command": "show", "key": hit["key"]})["error"]
+
+
+def test_on_linux_n80d_is_started_with_the_callers_settings(monkeypatch, tmp_path):
+    """systemd starts it with an environment of its own. What is not handed over is lost, and n80d would read other files."""
+    (tmp_path / "systemd-run").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/given\n')
+    (tmp_path / "systemd-run").chmod(0o755)
+    given = {"N80_CONFIG": "/a/config.toml", "N80_STATE": "/a/state", "N80_IDLE_SECONDS": "7", "PATH": f"{tmp_path}:/usr/bin:/bin"}
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(machine, "MAC", False)
+    machine.launch(["python", "-m", "n80.daemon"], tmp_path / "log")
+    lines = (tmp_path / "given").read_text().splitlines()
+    assert {f"--setenv={k}={v}" for k, v in given.items()} <= set(lines)
+    assert lines[-3:] == ["python", "-m", "n80.daemon"]

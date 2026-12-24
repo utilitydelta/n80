@@ -4,9 +4,13 @@ import hashlib
 import subprocess
 from types import SimpleNamespace
 
-from n80 import profile
+from n80 import machine, profile
 from n80.config import Repo
 from n80.index import Catchup, Index
+
+# The tests count batches and compare memory with the limit, so both are the Mac's on every machine.
+machine.BATCH = 4
+machine.FOOTPRINT_LIMIT = 4_500_000_000
 
 LONG = "".join(f"line {i} of the log\n" for i in range(3000))
 
