@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,20 @@ _HANDED_OVER = {"PATH", "CUDA_VISIBLE_DEVICES", "HF_HOME", "HF_HUB_CACHE", "HF_H
                 "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
 
 
+def handed_over() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.startswith("N80_") or k in _HANDED_OVER}
+
+
+def launchd_socket(name: str) -> socket.socket | None:
+    """The listening socket launchd holds for this process, or None if launchd did not start it."""
+    if not MAC:
+        return None
+    lib, fds, count = ctypes.CDLL("/usr/lib/libSystem.dylib"), ctypes.POINTER(ctypes.c_int)(), ctypes.c_size_t()
+    if lib.launch_activate_socket(name.encode(), ctypes.byref(fds), ctypes.byref(count)) or not count.value:
+        return None
+    return socket.socket(fileno=fds[0])
+
+
 def launch(command: list[str], log: Path):
     """Start n80d so that it outlives the caller and owes it nothing."""
     log.touch(mode=0o600)
@@ -61,11 +76,11 @@ def launch(command: list[str], log: Path):
         subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "-p", f"MemoryMax={FOOTPRINT_LIMIT}", "-p", "MemorySwapMax=0",
                         "-p", "OOMScoreAdjust=500", "-p", f"StandardError=append:{log}",
                         "-p", f"WorkingDirectory={Path(__file__).parent.parent}",
-                        *(f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("N80_") or k in _HANDED_OVER), *command], check=True)
+                        *(f"--setenv={k}={v}" for k, v in handed_over().items()), *command], check=True)
         return
     # A child inherits its parent's sandbox for life. Started from a sandboxed agent, n80d would carry that
     # agent's limits into every other agent's search.
     if _sandboxed():
-        raise PermissionError("n80d is not running and cannot be started from inside a sandbox. Run `n80 status` in a normal terminal")
+        raise PermissionError("n80d is not running and cannot be started from inside a sandbox. Run `n80 service install` in a normal terminal")
     with open(log, "ab") as out:
         subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, cwd=Path(__file__).parent.parent)

@@ -397,3 +397,54 @@ def test_a_mended_config_clears_the_old_fault_and_its_wait(tmp_path):
     assert worker.faults and worker.retries
     worker.configure(Config({"notes": good}))
     assert not worker.faults and worker.work(0.0) == 0.0
+
+
+def test_a_timer_that_finds_nothing_changed_does_not_load_the_model(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "notes")
+    write(repo, "a.md", "hello")
+    worker = daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
+    loads = []
+    monkeypatch.setattr(worker.embedder, "load", lambda: loads.append(1))
+    sync = {"command": "sync", "repos": [], "cwd": "/", "changed": True}
+
+    def settle():
+        while worker.work(0.0) == 0.0:
+            pass
+    worker.answer(sync)
+    settle()
+    assert loads and worker.index.counts("notes") == (1, 1)
+    loads.clear()
+    worker.answer(sync)
+    settle()
+    assert not loads and not worker.catchups["notes"].busy()
+    write(repo, "b.md", "new")
+    worker.answer(sync)
+    settle()
+    assert loads and worker.index.counts("notes") == (2, 2)
+
+
+@pytest.mark.parametrize("changed, tried_again", [(True, False), (False, True)])
+def test_only_a_sync_by_hand_tries_a_failed_file_again(tmp_path, monkeypatch, changed, tried_again):
+    repo = make_repo(tmp_path / "notes")
+    write(repo, "bad.md", "x")
+    worker = daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
+    tries = []
+
+    def fail(root, name):
+        tries.append(name)
+        raise entries.ExtractionFailed("no")
+    monkeypatch.setattr(entries, "text_entries", fail)
+    for sync in ({}, {"changed": changed}):
+        worker.answer({"command": "sync", "repos": [], "cwd": "/"} | sync)
+        while worker.work(0.0) == 0.0:
+            pass
+    assert len(tries) == 1 + tried_again
+
+
+def test_a_repo_that_cannot_be_listed_does_not_stop_the_timer_for_the_others(tmp_path):
+    good = make_repo(tmp_path / "good", name="good")
+    write(good, "a.md", "hello")
+    (tmp_path / "bad").mkdir()  # Not a git repo.
+    worker = daemon.Worker(Config({"bad": good._replace(name="bad", root=tmp_path / "bad"), "good": good}), Embedder(), make_index(tmp_path))
+    assert worker.answer({"command": "sync", "repos": [], "cwd": "/", "changed": True}) == {"queued": ["bad", "good"]}
+    assert worker.catchups["good"].todo == ["a.md"] and "git" in worker.faults["bad"]

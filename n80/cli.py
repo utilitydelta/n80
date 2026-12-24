@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from n80 import config, machine
+from n80 import config, machine, service
 
 NOT_AVAILABLE = 75
 START_SECONDS = 30
@@ -41,7 +41,12 @@ def _exchange(ask: dict) -> tuple[bool, dict | None]:
 
 def _ask(ask: dict) -> dict:
     log = config.state_dir() / "n80d.log"
-    deadline, launched, unanswered = time.monotonic() + START_SECONDS, float("-inf"), 0
+    # Where launchd holds the socket, connecting is what starts n80d. One started from here would take the socket away
+    # from launchd, so that is only for when launchd has had its time and does not answer.
+    def begin() -> float:
+        return time.monotonic() if service.installed() else float("-inf")
+
+    deadline, launched, unanswered = time.monotonic() + START_SECONDS, begin(), 0
     while True:
         delivered, answer = _exchange(ask)
         if answer is not None:
@@ -53,10 +58,11 @@ def _ask(ask: dict) -> dict:
         now = time.monotonic()
         if delivered:
             deadline = now + START_SECONDS  # It was up. The time spent in its queue is not time spent starting.
+            launched = begin()
         if now > deadline:
             raise Unavailable(f"n80d did not start. See {log}")
         # Launch again if nothing came up: the last one may have found an exiting n80d still holding the lock.
-        if delivered or now - launched > 3:
+        if now - launched > 3:
             machine.launch([sys.executable, "-m", "n80.daemon"], log)
             launched = now
         time.sleep(0.05)
@@ -111,7 +117,11 @@ def _arguments() -> argparse.Namespace:
             which.add_argument("--no-tests", dest="tests", action="store_const", const="no", help="leave test code out")
             which.add_argument("--only-tests", dest="tests", action="store_const", const="only", help='only test code: "is this case already covered?"')
     commands.add_parser("show", help="the full text behind a hit").add_argument("key")
-    commands.add_parser("sync", help="index changed files in the background").add_argument("repos", nargs="*")
+    p = commands.add_parser("sync", help="index changed files in the background")
+    p.add_argument("repos", nargs="*")
+    p.add_argument("--changed", action="store_true", help="leave files that failed before alone until they change. For a timer")
+    p = commands.add_parser("service", help="on a Mac: let launchd start n80d, also for agents in a sandbox, and index changes every 15 minutes")
+    p.add_argument("action", choices=("install", "uninstall"))
     commands.add_parser("status").add_argument("--json", action="store_true")
     return parser.parse_args()
 
@@ -131,6 +141,14 @@ def main() -> int:
     ask = vars(_arguments()) | {"cwd": cwd, "config": str(config.config_path())}
     as_json = ask.pop("json", False)
     command = ask["command"]
+    if command == "service":
+        try:
+            getattr(service, ask["action"])()
+        except (service.Failed, OSError) as e:
+            print(f"n80: {e}", file=sys.stderr)
+            return 2
+        print(f"{ask['action']}ed")
+        return 0
     if command in ("search", "code"):
         ask |= {"command": "search", "kind": "code" if command == "code" else "text", "repos": [r.strip() for r in ask["repos"].split(",")] if ask["repos"] else []}
     try:

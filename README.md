@@ -38,6 +38,14 @@ code = [".rs"]              # searched with `n80 code`, one entry per symbol
 exclude = ["archive/**"]
 ```
 
+On a Mac, let launchd run it:
+
+```sh
+n80 service install      # `n80 service uninstall` takes it away again
+```
+
+launchd then holds the socket and starts `n80d` when something connects, so agents in a sandbox can use it too, as long as their sandbox lets them open a unix socket. It also indexes changed files every 15 minutes, and loads the model only if there are any. The jobs keep the `PATH` and `N80_*` settings of the terminal you ran this in, so run it again if those change. On Linux, `systemd` already starts `n80d`. For the timer, run `n80 sync --changed` from one of your own.
+
 ## Use
 
 ```sh
@@ -78,7 +86,7 @@ The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 
 - The index is held in memory: about 130 MB for 17,000 entries. Past 100,000 on a 16 GB machine, watch `n80 status`.
 - Files over 5 MB are named in a note, not indexed.
 - A repo removed from the config stays in the index file. To forget it, stop `n80d` and delete the `.db` file in `~/.local/state/n80`.
-- On a Mac, `n80d` cannot be started from inside a sandbox. Run `n80 status` once in a normal terminal.
+- On a Mac, `n80d` cannot be started from inside a sandbox, unless launchd does it: `n80 service install`.
 
 `N80_CONFIG`, `N80_STATE` and `N80_IDLE_SECONDS` override the config file, the state folder and the idle limit.
 

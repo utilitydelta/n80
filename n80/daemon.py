@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from n80 import config, entries, files, machine, profile
+from n80 import config, entries, files, machine, profile, service
 from n80.config import Repo
 
 WAITING = 32
@@ -246,8 +246,14 @@ class Worker:
         if missing := [str(r.root) for r in repos if ask["repos"] and r not in queued]:
             raise Refused(f"{', '.join(missing)} does not exist on this machine")
         for repo in queued:
-            self.catchups[repo.name].retry_failed()
-            self.retries.pop(repo.name, None)
+            if ask.get("changed"):
+                try:
+                    self.catchups[repo.name].look()  # Now, because work() loads the model before it looks.
+                except Exception as e:
+                    self.faults[repo.name] = self.describe(e)
+            else:
+                self.catchups[repo.name].retry_failed()
+                self.retries.pop(repo.name, None)
         return {"queued": [r.name for r in queued]}
 
     def status(self, ask: dict) -> dict:
@@ -321,18 +327,19 @@ def main() -> int:
     # An ordinary kill leaves by way of the `finally`s, so it does not count as a death in the file being indexed.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     state = config.state_dir()
-    lock = open(state / "n80d.lock", "w")
+    os.umask(0o077)
+    given = machine.launchd_socket(service.SOCKET)
+    lock = open(state / "n80d.lock", "a")
     try:
-        # Held until the process ends, however it ends. Whoever holds it owns the socket.
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Held until the process ends, however it ends. Whoever holds it owns the index, and the socket unless launchd does.
+        # launchd would start us again at once, so then wait for the other one to finish.
+        fcntl.flock(lock, fcntl.LOCK_EX if given else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 0
+    lock.truncate(0)
+    print(os.getpid(), file=lock, flush=True)
     path = state / "n80d.sock"
-    path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX)
-    os.umask(0o077)
-    listener.bind(str(path))
-    listener.listen(64)
+    listener = given or listen(path)
     waiting: queue.PriorityQueue = queue.PriorityQueue(WAITING)
     # Accept before the slow imports, so early callers queue instead of failing.
     threading.Thread(target=accept, args=(listener, waiting), daemon=True).start()
@@ -342,18 +349,28 @@ def main() -> int:
     except Exception as e:
         log(f"cannot start: {type(e).__name__}: {e}")
         turn_away(waiting, f"n80d cannot start: {type(e).__name__}: {e}")
-        path.unlink(missing_ok=True)
+        if not given:
+            path.unlink(missing_ok=True)
         return 1
     log(f"n80d {os.getpid()} ready")
     serve(worker, waiting, loaded)
     worker.index.db.close()
     # In this order, so that a caller whose connection closes can start the next n80d at once.
-    path.unlink(missing_ok=True)
+    if not given:
+        path.unlink(missing_ok=True)
     listener.close()
     lock.close()
     while not waiting.empty():
         waiting.get()[2].close()
     return 0
+
+
+def listen(path: Path) -> socket.socket:
+    path.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(path))
+    listener.listen(64)
+    return listener
 
 
 def turn_away(waiting: queue.PriorityQueue, reason: str):
