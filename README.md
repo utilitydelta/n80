@@ -97,7 +97,8 @@ The first index of a large repo takes minutes. On an M1 Pro it runs at about 10 
 ## Limits
 
 - The index is held in memory: about 130 MB for 17,000 entries. Past 100,000 on a 16 GB machine, watch `n80 status`.
-- Indexing code needs memory for `c80` too, which starts a language server for each project it finds. One repo needed 18 of them and 14 GB. On Linux it may take half the machine's memory. It leaves after two idle minutes.
+- Indexing code needs memory for `c80` too, which starts a language server for each project it finds. One repo needed 18 of them and 14 GB. On Linux it may take half the machine's memory. It leaves after two idle minutes, and is only started for files that changed.
+- A file that could not be indexed is not tried again until it changes, or until you run `n80 sync`. Do that after you update `c80` or install what a project was missing.
 - Files over 5 MB are named in a note, not indexed.
 - A repo taken out of the config by hand stays in the index file until `n80 repo remove NAME`.
 - On a Mac, `n80d` cannot be started from inside a sandbox, unless launchd does it: `n80 service install`.

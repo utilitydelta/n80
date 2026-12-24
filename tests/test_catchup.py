@@ -162,6 +162,62 @@ def test_a_sync_tries_failed_files_and_repos_again_at_once(repo, worker, index, 
     assert "b.md" in stored_text(index, repo)
 
 
+def restarted(tmp_path, repo):
+    """The next n80d, after this one left because it was idle."""
+    return daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
+
+
+def test_a_timer_does_not_start_c80_for_files_an_earlier_n80d_could_not_read(repo, worker, tmp_path, c80):
+    write(repo, "good.rs", "fine")
+    write(repo, "bad.rs", "poison")
+    changed = {"command": "sync", "repos": [], "cwd": "/", "changed": True}
+    worker.answer(changed)
+    finish(worker)
+    c80.clear()
+    second = restarted(tmp_path, repo)
+    [row] = second.answer({"command": "status"})["repos"]
+    assert (row["pending"], "bad.rs: c80 took over 10s" in row["fault"]) == (0, True)
+    second.answer(changed)
+    finish(second)
+    assert c80 == []
+    write(repo, "bad.rs", "mended")
+    second.answer(changed)
+    finish(second)
+    assert (c80, stored_text(second.index, repo)) == ([["bad.rs"]], {"bad.rs": ["mended"], "good.rs": ["fine"]})
+    assert second.index.failures(repo) == {}
+
+
+def test_a_sync_by_hand_tries_what_an_earlier_n80d_could_not_read(repo, worker, tmp_path, c80):
+    write(repo, "bad.rs", "poison")
+    worker.sync({"repos": ["notes"], "cwd": "/"})
+    finish(worker)
+    c80.clear()
+    second = restarted(tmp_path, repo)
+    second.sync({"repos": ["notes"], "cwd": "/"})
+    finish(second)
+    assert c80 and set(second.index.failures(repo)) == {"bad.rs"}
+
+
+def test_a_file_that_failed_as_code_is_still_tried_as_text(repo, worker, tmp_path, c80):
+    write(repo, "a.rs", "poison")
+    worker.sync({"repos": ["notes"], "cwd": "/"})
+    finish(worker)
+    second = restarted(tmp_path, repo._replace(extensions=[".md", ".rs"], code=[]))
+    assert paths(second.answer(ask("poison"))) == ["a.rs"]
+
+
+def test_a_deleted_file_or_a_forgotten_repo_leaves_no_failure_behind(repo, worker, index, c80):
+    for name in ("a.rs", "b.rs"):
+        write(repo, name, "poison")
+    worker.sync({"repos": ["notes"], "cwd": "/"})
+    finish(worker)
+    (repo.root / "a.rs").unlink()
+    worker.catchups["notes"].look()
+    assert set(index.failures(repo)) == {"b.rs"}
+    index.erase("notes")
+    assert index.failures(repo) == {}
+
+
 def test_a_file_c80_leaves_out_does_not_hold_back_the_rest(repo, worker, monkeypatch):
     monkeypatch.setattr(entries, "check_c80", lambda: None)
     calls = []

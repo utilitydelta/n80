@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS entries (repo TEXT, path TEXT, n INTEGER, key TEXT, l
 CREATE INDEX IF NOT EXISTS entries_by_key ON entries (key);
 CREATE TABLE IF NOT EXISTS profile (fingerprint TEXT);
 CREATE TABLE IF NOT EXISTS deaths (repo TEXT, path TEXT, size INTEGER, changed INTEGER, n INTEGER, PRIMARY KEY (repo, path));
+CREATE TABLE IF NOT EXISTS failures (repo TEXT, path TEXT, kind TEXT, size INTEGER, changed INTEGER, why TEXT, PRIMARY KEY (repo, path));
 """
 
 
@@ -71,7 +72,7 @@ class Index:
         if self.db.execute("SELECT fingerprint FROM profile").fetchall() != [(profile.fingerprint(),)]:
             with self.db:
                 self.db.execute("BEGIN")
-                for table in ("files", "entries", "deaths", "profile"):
+                for table in ("files", "entries", "deaths", "failures", "profile"):
                     self.db.execute(f"DELETE FROM {table}")
                 self.db.execute("INSERT INTO profile VALUES (?)", (profile.fingerprint(),))
         blobs, tests, symbols = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -119,6 +120,7 @@ class Index:
         self.db.execute("DELETE FROM entries WHERE repo = ? AND path = ?", (repo, path))
         self.db.execute("DELETE FROM files WHERE repo = ? AND path = ?", (repo, path))
         self.db.execute("DELETE FROM deaths WHERE repo = ? AND path = ?", (repo, path))
+        self.excuse(repo, path)
 
     def batch_begins(self, repo: str, path: str, signature: files.Signature):
         """Counted down again by batch_ends, so what stays is how often n80d died inside a batch of this version of the file."""
@@ -132,8 +134,21 @@ class Index:
         """Two deaths, because that is when a caller gives up: a bad file costs one failed command and the next one works."""
         return {path: tuple(signature) for path, *signature in self.db.execute("SELECT path, size, changed FROM deaths WHERE repo = ? AND n >= 2", (repo,))}
 
+    def fail(self, repo: str, path: str, kind: str, signature: files.Signature, why: str):
+        """Kept on disk, because n80d leaves when idle. Each new one would start c80 again for every file it cannot read."""
+        self.db.execute("INSERT OR REPLACE INTO failures VALUES (?, ?, ?, ?, ?, ?)", (repo, path, kind, *signature, why))
+
+    def excuse(self, repo: str, path: str):
+        self.db.execute("DELETE FROM failures WHERE repo = ? AND path = ?", (repo, path))
+
+    def failures(self, repo: Repo) -> dict[str, tuple[files.Signature, str]]:
+        """Not those of a file that was code and is now text, or the reverse: it has not been tried as that."""
+        rows = self.db.execute("SELECT path, kind, size, changed, why FROM failures WHERE repo = ?", (repo.name,))
+        return {path: ((size, changed), why) for path, kind, size, changed, why in rows if kind == kind_of(repo, path)}
+
     def pardon(self, repo: str):
         self.db.execute("DELETE FROM deaths WHERE repo = ?", (repo,))
+        self.db.execute("DELETE FROM failures WHERE repo = ?", (repo,))
 
     def replace(self, repo: str, path: str, kind: str, signature: files.Signature, found: list[entries.Entry]) -> Iterator[None]:
         """Runs one GPU batch each time it is advanced. The old version stays until the last one, which swaps in the new."""
@@ -209,7 +224,7 @@ class Catchup:
         self.todo: list[str] = []  # Newest change first.
         self.partial: dict[str, tuple[files.Signature, Iterator[None]]] = {}
         self.read: dict[str, tuple[files.Signature, list[entries.Entry]]] = {}  # Code that c80 read ahead.
-        self.failed: dict[str, tuple[files.Signature, str]] = {}  # Not tried again until the file changes.
+        self.failed: dict[str, tuple[files.Signature, str]] = {}  # Not tried again until the file changes. As of the last look.
         # Code whose group failed, so each goes to c80 by itself, never in a search.
         self.alone: dict[str, tuple[files.Signature, None]] = {}
 
@@ -234,9 +249,12 @@ class Catchup:
         self.disk = files.listing(self.repo.root, self.repo.extensions + self.repo.code, self.repo.exclude)
         gone, changed = self.index.compare(self.repo, self.disk)
         self.index.forget(self.repo.name, gone)
+        self.failed = self.index.failures(self.repo)
         for held in (self.partial, self.read, self.failed, self.alone):
             for path in [p for p, (signature, _) in held.items() if self.disk.get(p) != signature]:
                 del held[path]
+                if held is self.failed:
+                    self.index.excuse(self.repo.name, path)
         for path, signature in self.index.deadly(self.repo.name).items():
             if self.disk.get(path) == signature:
                 self.failed[path] = signature, "n80d died twice while indexing it. `n80 sync` tries again"
@@ -296,6 +314,7 @@ class Catchup:
             return
         except (OSError, entries.ExtractionFailed) as e:
             self.failed[path] = signature, str(e)
+            self.index.fail(self.repo.name, path, kind_of(self.repo, path), signature, str(e))
             self.todo.remove(path)
             return
         self.partial[path] = signature, self.index.replace(self.repo.name, path, kind_of(self.repo, path), signature, found)

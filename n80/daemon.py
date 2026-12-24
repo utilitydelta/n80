@@ -276,7 +276,8 @@ class Worker:
         rows = []
         for repo in self.settings.repos.values():
             count, total = self.index.counts(repo.name)
-            failed = {p: why for p, (signature, why) in self.catchups[repo.name].failed.items() if files.signature(repo.root / p) == signature}
+            known = self.index.failures(repo) | self.catchups[repo.name].failed  # An n80d that has just started has not looked yet.
+            failed = {p: why for p, (signature, why) in known.items() if files.signature(repo.root / p) == signature}
             row = {"repo": repo.name, "files": count, "entries": total, "syncing": self.catchups[repo.name].busy(), "fault": self.faults.get(repo.name, "")}
             if failed:
                 row["fault"] = row["fault"] or f"{len(failed)} files could not be indexed, first {next(iter(failed))}: {next(iter(failed.values()))}"
