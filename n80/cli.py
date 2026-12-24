@@ -218,7 +218,11 @@ def main() -> int:
                 print(f"n80: {name} is relative to a folder that was deleted", file=sys.stderr)
                 return 2
             os.environ[name] = os.path.normpath(os.path.join(cwd, value))
-    ask = vars(parser().parse_args()) | {"cwd": cwd, "config": str(config.config_path())}
+    given = sys.argv[1:]
+    # No command has a space in it, so this is a question from someone who did not know there are commands.
+    if bare := bool(given) and " " in given[0]:
+        given = ["search", *given]
+    ask = vars(parser().parse_args(given)) | {"cwd": cwd, "config": str(config.config_path())}
     as_json = ask.pop("json", False)
     command = ask["command"]
     if command == "service":
@@ -244,6 +248,8 @@ def main() -> int:
     if "error" in answer:
         print(f"n80: {answer['error']}", file=sys.stderr)
         return 2
+    if bare:
+        answer["notes"].append('only notes were searched. For functions and types: `n80 code "..."`')
     if as_json:
         print(json.dumps(answer))
     elif command in ("search", "code"):

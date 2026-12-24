@@ -82,7 +82,7 @@ n80 sync                    # index in the background now
 n80 status
 ```
 
-`--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer. A code hit that is a test says so, by the same rules as `c80 callers --no-tests`.
+`n80 "a question"` is short for `n80 search`. `--in` defaults to the repo you are in. `--under DIR`, `--ext md`, `-k 10` and `--json` narrow or reshape the answer. A code hit that is a test says so, by the same rules as `c80 callers --no-tests`.
 
 `--kind` takes the names `c80 outline --kind` does, and `fn` covers methods too. Use it when you know what you are after, because a wrong kind hides the answer. The variants of an enum are `field`. A function is found by its doc comment, its signature and the comments at the top level of its body.
 

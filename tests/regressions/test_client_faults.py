@@ -210,3 +210,24 @@ def test_a_sync_that_arrives_as_n80d_goes_idle_is_not_reported_queued_and_droppe
     answer = callers[0].recv(1000)
     # No answer is fine: the client asks again, and a new n80d takes it.
     assert not answer or json.loads(answer) != {"queued": ["notes"]} or ran == ["notes"]
+
+
+@pytest.mark.parametrize("given, kind, told", [(["when is a batch full", "-k", "3"], "text", True), (["search", "when is a batch full", "-k", "3"], "text", False),
+                                               (["code", "when is a batch full", "-k", "3"], "code", False)])
+def test_a_question_without_a_command_searches_the_notes_and_says_so(monkeypatch, capsys, given, kind, told):
+    """It is what an agent tries first when it has not read the skill, and a usage error sent it back to rg."""
+    asked = []
+    monkeypatch.setattr(sys, "argv", ["n80", *given])
+    monkeypatch.setattr(cli, "request", lambda ask: asked.append(ask) or {"hits": [], "notes": []})
+    assert cli.main() == 0
+    assert (asked[0]["command"], asked[0]["kind"], asked[0]["query"], asked[0]["limit"]) == ("search", kind, "when is a batch full", 3)
+    assert ("`n80 code" in capsys.readouterr().out) == told
+
+
+@pytest.mark.parametrize("given", [["stats"], []])
+def test_a_misspelled_command_is_still_an_error(monkeypatch, given):
+    monkeypatch.setattr(sys, "argv", ["n80", *given])
+    monkeypatch.setattr(cli, "request", lambda ask: pytest.fail("it was sent as a search"))
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code == 2
