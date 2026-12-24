@@ -12,6 +12,12 @@ from n80.chunks import split
 C80_MINIMUM = (0, 10, 0)
 C80_SECONDS = 10
 
+# The names `c80 outline --kind` takes. Only here "fn" covers methods too: whoever describes code rarely knows which it is.
+KINDS = {name: {name} for name in ("struct", "enum", "trait", "type", "class", "interface", "method", "constructor",
+                                   "field", "constant", "variable", "module", "impl", "macro")}
+KINDS |= {name: {"function", "method", "constructor"} for name in ("fn", "func", "function")}
+KINDS |= {short: KINDS[name] for short, name in (("const", "constant"), ("var", "variable"), ("prop", "field"), ("property", "field"), ("mod", "module"))}
+
 _program = ""  # From the config. Empty is the c80 on PATH.
 _marks = False
 
@@ -23,6 +29,7 @@ class Entry(NamedTuple):
     text: str  # what gets embedded
     summary: str  # what a hit shows
     test: bool = False  # code that c80 calls test code
+    symbol: str = ""  # c80's kind, such as "method" or "struct"
 
 
 class ExtractionFailed(Exception):
@@ -53,7 +60,7 @@ def _code_entry(symbol: dict) -> Entry | None:
     if not doc and symbol["kind"] not in ("function", "method"):
         return None
     return Entry("code", symbol.get("defLine") or symbol["startLine"], signature,
-                 "\n".join(filter(None, (doc, signature, body))), symbol.get("doc") or "", symbol.get("isTest") is True)
+                 "\n".join(filter(None, (doc, signature, body))), symbol.get("doc") or "", symbol.get("isTest") is True, symbol["kind"])
 
 
 def use_c80(program: str):

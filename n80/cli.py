@@ -106,6 +106,7 @@ def _arguments() -> argparse.Namespace:
         p.add_argument("-k", dest="limit", type=int, default=5)
         p.add_argument("--json", action="store_true")
         if name == "code":
+            p.add_argument("--kind", dest="symbols", default="", help="only these, comma separated: fn (methods too), struct, enum, trait, field, const, ...")
             which = p.add_mutually_exclusive_group()
             which.add_argument("--no-tests", dest="tests", action="store_const", const="no", help="leave test code out")
             which.add_argument("--only-tests", dest="tests", action="store_const", const="only", help='only test code: "is this case already covered?"')

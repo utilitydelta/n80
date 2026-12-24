@@ -332,3 +332,43 @@ def test_the_config_names_a_c80(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text('c80 = "~/built/c80"\n[repos.notes]\npath = "/a"\n')
     monkeypatch.setenv("N80_CONFIG", str(tmp_path / "config.toml"))
     assert config.load().c80 == os.path.expanduser("~/built/c80")
+
+
+@pytest.fixture
+def every_kind(tmp_path, monkeypatch):
+    """Two files, each with one symbol of every kind, half of them tests."""
+    repo = make_repo(tmp_path / "notes", code=[".rs"])
+    write(repo, "a.rs", "function\nmethod\nstruct\nenum\nfield\nconstant")
+    write(repo, "tests.rs", "function\nmethod\nstruct\nenum\nfield\nconstant")
+    monkeypatch.setattr(entries, "check_c80", lambda: None)
+    monkeypatch.setattr(entries, "marks_tests", lambda: True)
+    monkeypatch.setattr(entries, "code_entries", lambda root, names: {
+        n: [entries.Entry("code", i, w, w, "", n == "tests.rs", w) for i, w in enumerate((root / n).read_text().splitlines(), 1)] for n in names})
+    return daemon.Worker(Config({"notes": repo}), Embedder(), make_index(tmp_path))
+
+
+@pytest.mark.parametrize("asked_for, expected", [
+    ("fn", {"function", "method"}), ("function", {"function", "method"}), ("method", {"method"}), ("struct", {"struct"}),
+    ("struct,enum", {"struct", "enum"}), (" Struct , ENUM ", {"struct", "enum"}), ("const,prop", {"constant", "field"}), ("trait", set()),
+    ("", {"function", "method", "struct", "enum", "field", "constant"})])
+def test_code_is_filtered_by_kind(every_kind, asked_for, expected):
+    hits = every_kind.answer(asked("struct", kind="code", symbols=asked_for))["hits"]
+    assert sorted(h["title"] for h in hits) == sorted([*expected] * 2)
+    assert all(h["symbol"] == h["title"] for h in hits)
+
+
+def test_kind_and_tests_narrow_together_before_the_limit(every_kind):
+    [hit] = every_kind.answer(asked("struct", kind="code", symbols="enum", tests="no", limit=1))["hits"]
+    assert (hit["symbol"], hit["path"], hit["test"]) == ("enum", "a.rs", False)
+
+
+@pytest.mark.parametrize("wrong", ["variant", "struct,", ",", "struct,nope"])
+def test_an_unknown_kind_is_refused_with_the_valid_ones(every_kind, wrong):
+    error = every_kind.answer(asked("struct", kind="code", symbols=wrong))["error"]
+    assert "--kind" in error and "struct" in error and "fn" in error
+
+
+def test_a_restart_still_knows_the_kinds(every_kind, tmp_path):
+    every_kind.answer(asked("struct", kind="code"))
+    again = daemon.Worker(every_kind.settings, Embedder(), make_index(tmp_path))
+    assert {h["title"] for h in again.answer(asked("struct", kind="code", symbols="fn"))["hits"]} == {"function", "method"}

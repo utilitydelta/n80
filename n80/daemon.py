@@ -210,6 +210,10 @@ class Worker:
         tests = {"no": False, "only": True}.get(ask.get("tests"))
         if tests is not None and not entries.marks_tests():
             raise Refused("--no-tests and --only-tests need a c80 newer than 0.10.0, one whose outline marks tests")
+        names = [n.strip().lower() for n in ask["symbols"].split(",")] if ask.get("symbols") else []
+        if unknown := [n for n in names if n not in entries.KINDS]:
+            raise Refused(f"--kind does not know {', '.join(repr(n) for n in unknown)}. Valid: {', '.join(entries.KINDS)}")
+        symbols = set().union(*(entries.KINDS[n] for n in names))
         folders = self.folders(ask["under"], repos)
         repos = [r for r in repos if r.name in folders]
         indexed = sorted({e for r in repos for e in (r.code if kind == "code" else r.extensions)})
@@ -225,7 +229,7 @@ class Worker:
         refreshed = time.monotonic()
         prefix = profile.CODE_PREFIX if kind == "code" else profile.SEARCH_PREFIX
         [vector] = self.embedder.embed([(prefix + ask["query"])[:profile.MAX_CHARS]])
-        hits = self.index.search(vector, folders, kind, ask["limit"], extensions, tests)
+        hits = self.index.search(vector, folders, kind, ask["limit"], extensions, tests, symbols)
         for hit in hits:
             hit["root"] = str(self.settings.repos[hit["repo"]].root)
         return {"hits": hits, "notes": notes, "refresh_ms": round((refreshed - start) * 1000),

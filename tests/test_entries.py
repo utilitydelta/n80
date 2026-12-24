@@ -88,3 +88,16 @@ def test_a_c80_from_the_config_is_used_with_daemons_of_its_own(two_c80s):
     assert entries._c80("x").stdout == f"isTest {two_c80s}/state/c80\n" and entries.marks_tests()
     entries.use_c80("")
     assert not entries.marks_tests(), "remembered from the other c80"
+
+
+def test_a_function_holds_its_doc_and_the_top_level_comments_of_its_body(root):
+    [seal, _] = entries.code_entries(root, ["a.rs"])["a.rs"]
+    assert seal.text == ("Decides when a batch is sealed.\nSecond line.\npub fn seal(size: usize) -> bool\n"
+                         "Too small to be worth a write.")
+
+
+def test_each_entry_knows_what_it_is(root):
+    (root / "d.rs").write_text("/// A.\npub struct S {\n    /// B.\n    pub f: u8,\n}\n\nimpl S {\n    pub fn m(&self) {}\n}\n\n"
+                               "/// C.\npub enum E {\n    /// D.\n    V,\n}\n\n/// F.\npub trait T {}\n\n/// G.\npub const K: u8 = 1;\n\nfn free() {}\n")
+    found = entries.code_entries(root, ["d.rs"])["d.rs"]
+    assert [e.symbol for e in sorted(found)] == ["struct", "field", "method", "enum", "field", "trait", "constant", "function"]
