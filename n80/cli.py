@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -23,14 +22,14 @@ class Unavailable(Exception):
 
 def _exchange(ask: dict) -> tuple[bool, dict | None]:
     """One request to a running n80d: whether it was delivered, and the answer if one came back whole."""
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(ANSWER_SECONDS)
+    try:
+        s, token = machine.connect_endpoint(config.state_dir(), ANSWER_SECONDS)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return False, None
+    with s:
+        payload = ask | ({"_token": token} if token is not None else {})
         try:
-            s.connect(str(config.state_dir() / "n80d.sock"))
-        except (FileNotFoundError, ConnectionRefusedError):
-            return False, None
-        try:
-            s.sendall(json.dumps(ask).encode() + b"\n")
+            s.sendall(json.dumps(payload).encode() + b"\n")
             with s.makefile("rb") as lines:
                 line = lines.readline()
         except TimeoutError as e:
@@ -81,26 +80,54 @@ def _snippet(text: str) -> list[str]:
     return [line[:SNIPPET] + ("…" if len(line) > SNIPPET else "") for line in lines[:2]]
 
 
-def _print_hits(answer: dict):
+def format_hits(answer: dict) -> str:
+    lines: list[str] = []
     for hit in answer["hits"]:
         title = " ".join(hit["title"].split())[:SNIPPET]
-        print(f"{hit['score']:.2f} {hit['root']}/{hit['path']}:{hit['line']}  {title}  [{hit['key']}]{'  test' if hit.get('test') else ''}")
+        lines.append(f"{hit['score']:.2f} {hit['root']}/{hit['path']}:{hit['line']}  {title}  [{hit['key']}]{'  test' if hit.get('test') else ''}")
         for line in _snippet(hit["summary"]):
-            print(f"     {line}")
+            lines.append(f"     {line}")
     if not answer["hits"]:
-        print("no results")
+        lines.append("no results")
     for note in answer["notes"]:
-        print(f"note: {note}")
+        lines.append(f"note: {note}")
+    return "\n".join(lines)
+
+
+def _print_hits(answer: dict):
+    print(format_hits(answer))
+
+
+def format_show(answer: dict) -> str:
+    hit = answer["hit"]
+    return f"{hit['file']}:{hit['line']}  {hit['title']}\n\n{hit['text']}"
+
+
+def format_repos(repos) -> str:
+    return "\n".join(
+        f"{repo.name:28} {repo.root}{'' if repo.root.is_dir() else ' (missing)'}  "
+        f"text: {' '.join(repo.extensions) or 'none'}  code: {' '.join(repo.code) or 'none'}"
+        for repo in repos
+    )
+
+
+def format_status(answer: dict) -> str:
+    lines = [
+        f"n80d {answer['pid']} up {answer['up_s']}s  model {answer['model']}  "
+        f"{answer['footprint_gb']:.1f} GB now, {answer['peak_gb']:.1f} GB peak, {answer['limit_gb']:.1f} GB limit"
+    ]
+    if killed := answer.get("killed"):
+        lines.append(f"n80d {killed} was killed or crashed. `n80 sync` continues what it had not indexed")
+    for row in answer["repos"]:
+        lines.append(
+            f"{row['repo']:28} {row['files']:6} files {row['entries']:7} entries {row.get('pending', '?'):>6} pending"
+            f"{'  syncing' if row['syncing'] else ''}{'  FAULT: ' + row['fault'] if row['fault'] else ''}"
+        )
+    return "\n".join(lines)
 
 
 def _print_status(answer: dict):
-    print(f"n80d {answer['pid']} up {answer['up_s']}s  model {answer['model']}  "
-          f"{answer['footprint_gb']:.1f} GB now, {answer['peak_gb']:.1f} GB peak, {answer['limit_gb']:.1f} GB limit")
-    if killed := answer.get("killed"):
-        print(f"n80d {killed} was killed or crashed. `n80 sync` continues what it had not indexed")
-    for row in answer["repos"]:
-        print(f"{row['repo']:28} {row['files']:6} files {row['entries']:7} entries {row.get('pending', '?'):>6} pending"
-              f"{'  syncing' if row['syncing'] else ''}{'  FAULT: ' + row['fault'] if row['fault'] else ''}")
+    print(format_status(answer))
 
 
 def _names(text: str) -> list[str]:
@@ -148,6 +175,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--in", dest="repos", type=_names, default=[], help="name the repos its agents should search")
     p.add_argument("--target", choices=("auto", "all", "claude", "agents"), default="auto", help=".claude, .agents, or what the repo already has")
     p.add_argument("--dir", default="", help="another folder to install into")
+    p = commands.add_parser("antigravity", help="install or remove the native Google Antigravity plugin (MCP server, rules, skill)")
+    p.add_argument("action", choices=("install", "uninstall"))
+    p.add_argument("--dir", default="", help="Antigravity config folder (default: ~/.gemini/config)")
+    p.add_argument("--in", dest="repos", type=_names, default=[], help="name the repos its agents should search")
+    commands.add_parser("mcp", help="run the read-only stdio MCP server")
     commands.add_parser("status").add_argument("--json", action="store_true")
     return parser
 
@@ -156,9 +188,8 @@ def _repo(ask: dict) -> int:
     from n80 import repos
     try:
         if ask["action"] == "list":
-            for repo in config.load().repos.values():
-                print(f"{repo.name:28} {repo.root}{'' if repo.root.is_dir() else ' (missing)'}  "
-                      f"text: {' '.join(repo.extensions) or 'none'}  code: {' '.join(repo.code) or 'none'}")
+            if text := format_repos(config.load().repos.values()):
+                print(text)
             return 0
         if ask["action"] == "add":
             added = repos.add(ask["path"], ask["name"], ask["text"], ask["code"], ask["exclude"])
@@ -170,6 +201,9 @@ def _repo(ask: dict) -> int:
     except FileNotFoundError:
         print(f"n80: there is no {config.config_path()} yet. `n80 repo add PATH` makes one", file=sys.stderr)
         return 2
+    except PermissionError as e:
+        print(f"n80: {e}. Use rg", file=sys.stderr)
+        return NOT_AVAILABLE
     except (repos.Refused, files.ListingFailed, ValueError, OSError) as e:
         print(f"n80: {e}", file=sys.stderr)
         return 2
@@ -206,6 +240,27 @@ def _skill(ask: dict) -> int:
     return 0
 
 
+def _antigravity(ask: dict) -> int:
+    from n80 import antigravity
+    target = Path(ask["dir"]) if ask["dir"] else None
+    try:
+        if ask["action"] == "install":
+            written = antigravity.install(target, ask["repos"])
+            for path in written:
+                print(f"wrote {path}")
+            print("Restart Antigravity (or run `agy plugin list`) to load the sandbox-safe n80_* MCP tools.")
+            return 0
+        if ask["repos"]:
+            print("n80: --in cannot be used with `antigravity uninstall`", file=sys.stderr)
+            return 2
+        removed = antigravity.uninstall(target)
+        print(f"removed {removed}" if removed else "n80 Antigravity plugin is not installed")
+        return 0
+    except (antigravity.Refused, OSError) as e:
+        print(f"n80: {e}", file=sys.stderr)
+        return 2
+
+
 def main() -> int:
     try:
         cwd = os.getcwd()
@@ -233,8 +288,11 @@ def main() -> int:
             return 2
         print(f"{ask['action']}ed")
         return 0
-    if command in ("repo", "skill"):
-        return {"repo": _repo, "skill": _skill}[command](ask)
+    if command in ("repo", "skill", "antigravity"):
+        return {"repo": _repo, "skill": _skill, "antigravity": _antigravity}[command](ask)
+    if command == "mcp":
+        from n80 import mcp
+        return mcp.serve()
     if command in ("search", "code"):
         ask |= {"command": "search", "kind": "code" if command == "code" else "text", "repos": [r.strip() for r in ask["repos"].split(",")] if ask["repos"] else []}
     try:
@@ -255,8 +313,7 @@ def main() -> int:
     elif command in ("search", "code"):
         _print_hits(answer)
     elif command == "show":
-        hit = answer["hit"]
-        print(f"{hit['file']}:{hit['line']}  {hit['title']}\n\n{hit['text']}")
+        print(format_show(answer))
     elif command == "sync":
         print(f"queued: {', '.join(answer['queued'])}")
     else:

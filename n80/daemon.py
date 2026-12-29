@@ -3,7 +3,7 @@
 Requests and replies are one JSON object per connection. One worker does everything in order, and searches
 go ahead of indexing between GPU batches."""
 
-import fcntl
+import hmac
 import itertools
 import json
 import os
@@ -311,7 +311,7 @@ def start(settings: config.Config, state: Path) -> Worker:
     return Worker(settings, embedder, Index(state, embedder.embed))
 
 
-def accept(listener: socket.socket, waiting: queue.PriorityQueue):
+def accept(listener: socket.socket, waiting: queue.PriorityQueue, token: str | None = None):
     order = itertools.count()
     while True:
         try:
@@ -327,6 +327,11 @@ def accept(listener: socket.socket, waiting: queue.PriorityQueue):
             connection.settimeout(2)
             with connection.makefile("rb") as lines:
                 ask = json.loads(lines.readline())
+            if token is not None:
+                supplied = ask.pop("_token", None) if isinstance(ask, dict) else None
+                if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+                    reply(connection, {"error": "unauthorized", "unavailable": True})
+                    continue
             waiting.put_nowait((1 if ask["command"] == "sync" else 0, next(order), connection, ask))
         except queue.Full:
             reply(connection, {"error": "busy", "unavailable": True})
@@ -349,13 +354,14 @@ def main() -> int:
     # An ordinary kill leaves by way of the `finally`s, so it does not count as a death in the file being indexed.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     state = config.state_dir()
-    os.umask(0o077)
+    if not machine.WINDOWS:
+        os.umask(0o077)
     given = machine.launchd_socket(service.SOCKET)
     lock = open(state / "n80d.lock", "a+")
     try:
         # Held until the process ends, however it ends. Whoever holds it owns the index, and the socket unless launchd does.
         # launchd would start us again at once, so then wait for the other one to finish.
-        fcntl.flock(lock, fcntl.LOCK_EX if given else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        machine.lock_file(lock, blocking=bool(given))
     except BlockingIOError:
         return 0
     lock.seek(0)
@@ -370,19 +376,21 @@ def main() -> int:
 
 
 def run(state: Path, given: socket.socket | None, lock: TextIO, killed: str) -> int:
-    path = state / "n80d.sock"
-    listener = given or listen(path)
+    if given is not None:
+        listener, token = given, None
+    else:
+        listener, token = machine.listen_endpoint(state)
     waiting: queue.PriorityQueue = queue.PriorityQueue(WAITING)
     # Accept before the slow imports, so early callers queue instead of failing.
-    threading.Thread(target=accept, args=(listener, waiting), daemon=True).start()
+    threading.Thread(target=accept, args=(listener, waiting, token), daemon=True).start()
     loaded = config_version()
     try:
         worker = start(config.load(), state)
     except Exception as e:
         log(f"cannot start: {type(e).__name__}: {e}")
         turn_away(waiting, f"n80d cannot start: {type(e).__name__}: {e}")
-        if not given:
-            path.unlink(missing_ok=True)
+        if given is None:
+            machine.cleanup_endpoint(state)
         lock.truncate(0)
         return 1
     log(f"n80d {os.getpid()} ready")
@@ -392,8 +400,8 @@ def run(state: Path, given: socket.socket | None, lock: TextIO, killed: str) -> 
     serve(worker, waiting, loaded)
     worker.index.db.close()
     # In this order, so that a caller whose connection closes can start the next n80d at once.
-    if not given:
-        path.unlink(missing_ok=True)
+    if given is None:
+        machine.cleanup_endpoint(state)
     listener.close()
     lock.truncate(0)
     lock.close()

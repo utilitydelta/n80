@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import NamedTuple
@@ -71,12 +72,26 @@ def use_c80(program: str):
     _program = program
 
 
+def _c80_command() -> list[str]:
+    program = _program or "c80"
+    resolved = shutil.which(program) or program
+    # On Windows, global npm installs expose a `.cmd` shim; invoking `node c80.cjs`
+    # directly avoids cmd.exe's 8,191-char limit and metacharacter parsing on filenames.
+    if resolved.lower().endswith((".cmd", ".bat")):
+        shim_dir = Path(resolved).parent
+        cjs = shim_dir / "node_modules" / "@utilitydelta" / "c80" / "dist" / "c80.cjs"
+        node = shutil.which("node")
+        if cjs.is_file() and node:
+            return [node, str(cjs)]
+    return [resolved]
+
+
 def _c80(*arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     # c80 reuses any running daemon of its own version, so a build of the same version would be answered by the installed one.
     own = {"C80_RUNTIME_DIR": str(config.state_dir() / "c80")} if _program else {}
     own["C80_IDLE_MS"] = os.environ.get("C80_IDLE_MS", C80_IDLE_MS)
     try:
-        return subprocess.run(machine.apart([_program or "c80", *arguments]), cwd=cwd, capture_output=True, text=True, timeout=C80_SECONDS, env=os.environ | own)
+        return subprocess.run(machine.apart([*_c80_command(), *arguments]), cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=C80_SECONDS, env=os.environ | own)
     except subprocess.TimeoutExpired as e:
         raise ExtractionFailed(f"c80 {arguments[0]} took over {C80_SECONDS}s") from e
 
@@ -100,7 +115,7 @@ def code_entries(root: Path, names: list[str]) -> dict[str, list[Entry]]:
         for outline in [r["result"] for r in result["results"] if r["ok"]] if "results" in result else [result]:
             if outline["truncated"]:
                 continue
-            name = str(Path(outline["file"]).resolve().relative_to(root.resolve()))
+            name = Path(outline["file"]).resolve().relative_to(root.resolve()).as_posix()
             found[name] = [e for s in _symbols(outline["symbols"]) if (e := _code_entry(s))]
         return found
     except (ValueError, KeyError, TypeError) as e:

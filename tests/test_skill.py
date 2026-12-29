@@ -71,7 +71,7 @@ def test_it_starts_the_way_agents_need_it():
 
 @pytest.mark.parametrize("text", [skill.text(["a", "b"]), skill.pointer(["a"]), (ROOT / "README.md").read_text()], ids=["skill", "pointer", "readme"])
 def test_every_command_that_is_written_down_is_one_that_works(text):
-    found = re.findall(r"^(n80 (?:search|code|show|sync|status|service|repo|skill) .*?)(?:\s+#.*)?$|`(n80 (?:search|code|show|sync|status|service|repo|skill) [^`]*)`", text, re.M)
+    found = re.findall(r"^(n80 (?:(?:search|code|show|sync|status|service|repo|skill|antigravity) .*?|mcp))(?:\s+#.*)?$|`(n80 (?:(?:search|code|show|sync|status|service|repo|skill|antigravity) [^`]*|mcp))`", text, re.M)
     commands = [a or b for a, b in found]
     assert commands
     for command in commands:

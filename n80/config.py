@@ -5,6 +5,8 @@ import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
+from n80 import machine
+
 
 class Repo(NamedTuple):
     name: str
@@ -27,14 +29,15 @@ def state_dir() -> Path:
     """Short on purpose: a unix socket path has to fit in 104 bytes on a Mac."""
     path = Path(os.environ.get("N80_STATE", "~/.local/state/n80")).expanduser()
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    found = path.stat()
-    if found.st_uid != os.getuid() or found.st_mode & 0o022:
-        raise PermissionError(f"{path} has to be yours, and writable by nobody else. Try chmod 700, or name another folder in N80_STATE")
+    if not machine.WINDOWS:
+        found = path.stat()
+        if found.st_uid != os.getuid() or found.st_mode & 0o022:
+            raise PermissionError(f"{path} has to be yours, and writable by nobody else. Try chmod 700, or name another folder in N80_STATE")
     return path
 
 
 def load() -> Config:
-    raw = tomllib.loads(config_path().read_text())
+    raw = tomllib.loads(config_path().read_text(encoding="utf-8"))
     repos = {
         name: Repo(name, Path(r["path"]).expanduser(), r.get("extensions", [".md", ".txt"]), r.get("exclude", []), r.get("code", []))
         for name, r in raw.get("repos", {}).items()

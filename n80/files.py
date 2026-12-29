@@ -22,7 +22,7 @@ class Diff(NamedTuple):
 
 
 def root_of(folder: Path) -> Path | None:
-    run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return Path(run.stdout.rstrip("\n")) if run.stdout.strip() else None
 
 
@@ -42,7 +42,7 @@ def listing(root: Path, extensions: list[str], exclude: list[str] = ()) -> dict[
         run = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
              "--", *(f"*{e}" for e in extensions), *(f":(exclude,glob){e}" for e in exclude)],
-            capture_output=True, text=True, errors="replace", timeout=GIT_SECONDS)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_SECONDS)
     except subprocess.TimeoutExpired as e:
         raise ListingFailed(f"git ls-files took over {GIT_SECONDS}s") from e
     if run.returncode:

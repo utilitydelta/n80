@@ -4,7 +4,7 @@ Search notes and code comments by meaning, from any number of coding agents at o
 
 Agents already have `rg` for words they know and [`c80`](https://github.com/utilitydelta/column-80) for symbols they can name. `n80` is for what they can only describe: "why did we drop the two-phase handover", "the function that decides when a batch is full".
 
-**Alpha.** Built and tested on an Apple Silicon Mac, and run on Linux with an NVIDIA RTX 5080 and systemd. No Windows. The index format and the model may still change, and either one means indexing again.
+**Alpha.** Built and tested on an Apple Silicon Mac, and run on Linux with an NVIDIA RTX 5080 and systemd. Windows support (authenticated loopback TCP, `msvcrt` lock) is written and unit-tested without a GPU and has not been run on real hardware yet. The index format and the model may still change, and either one means indexing again.
 
 ## Why a daemon
 
@@ -50,7 +50,21 @@ To use a `c80` that is not on `PATH`, put `c80 = "/path/to/c80"` above the first
 
 ### Tell your agents
 
-They will not use what they do not know about. In a repo you run agents from:
+They will not use what they do not know about.
+
+#### Google Antigravity (macOS, Linux, Windows — Sandbox-Safe)
+
+Antigravity's terminal sandbox blocks `~/.config/n80`, `~/.local/state/n80`, and daemon sockets. Install `n80` persistently first (e.g. `uv tool install n80`, not ephemeral `uvx`), then install the native Antigravity plugin once from a normal terminal so agents use `n80` over a read-only stdio MCP server without weakening the sandbox:
+
+```sh
+n80 antigravity install
+```
+
+That writes `~/.gemini/config/plugins/n80/` (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `skills/n80/SKILL.md`) with 5 strictly read-only `n80_*` MCP tools (`n80_search`, `n80_code`, `n80_show`, `n80_repos`, `n80_status`), keeping `PATH`, `N80_*`, `HF_*`, and proxy settings (never tokens). Remove it with `n80 antigravity uninstall`. You can also run `n80 mcp` directly with any MCP-compatible client.
+
+#### Repo-local skill (Claude Code, Codex, OpenCode)
+
+In a repo you run agents from:
 
 ```sh
 n80 skill --install         # writes .claude/skills/n80 or .agents/skills/n80, whichever the repo uses

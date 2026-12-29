@@ -1,7 +1,6 @@
 """On a Mac, hand n80d to launchd. It holds the socket and starts n80d when somebody connects, so an agent in a
 sandbox never has to. A second job asks for changed files to be indexed every few minutes."""
 
-import fcntl
 import os
 import plistlib
 import signal
@@ -68,7 +67,7 @@ def _stop_running(state: Path):
     with open(state / "n80d.lock", "a+") as lock:
         for attempt in range(100):
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                machine.lock_file(lock, blocking=False)
                 return
             except BlockingIOError:
                 pass

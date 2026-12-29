@@ -1,6 +1,5 @@
 """Add and remove repos in the config file. Comments and everything else somebody wrote there stay as they are."""
 
-import fcntl
 import json
 import os
 import re
@@ -8,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
-from n80 import config, files
+from n80 import config, files, machine
 
 CODE = [".rs", ".ts", ".tsx", ".js", ".jsx", ".go", ".py", ".cs"]  # What `c80 outline` reads in a folder.
 TEXT = [".md", ".txt"]
@@ -25,7 +24,7 @@ class Added(NamedTuple):
 
 
 def _read(path: Path) -> str:
-    return path.read_text() if path.exists() else ""
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 def _write(path: Path, text: str, expected: dict):
@@ -38,15 +37,15 @@ def _write(path: Path, text: str, expected: dict):
         raise Refused(f"{path} is not laid out as one [repos.NAME] table after another, so change it by hand")
     path = path.resolve()  # A link to somebody's dotfiles stays a link.
     new = path.with_name(f"{path.name}.{os.getpid()}")
-    new.write_text(text)
+    new.write_text(text, encoding="utf-8")
     if path.exists():
         new.chmod(path.stat().st_mode & 0o777)
     new.replace(path)
 
 
 def _locked():
-    lock = open(config.state_dir() / "config.lock", "w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock = open(config.state_dir() / "config.lock", "a+")
+    machine.lock_file(lock, blocking=True)
     return lock
 
 
